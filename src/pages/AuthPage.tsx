@@ -14,7 +14,7 @@ import { ApiError, api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Brand } from '../components/Logo';
 
-type AuthMode = 'login' | 'register';
+type AuthMode = 'login' | 'register' | 'forgot';
 type OAuthProvider = 'google' | 'github';
 
 function GoogleMark() {
@@ -54,6 +54,12 @@ export function AuthPage() {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState<string | null>(() => {
+    const saved = window.sessionStorage.getItem('wthme-auth-message');
+    if (saved) window.sessionStorage.removeItem('wthme-auth-message');
+    return saved;
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get('authError'),
@@ -92,6 +98,7 @@ export function AuthPage() {
     if (nextMode === mode) return;
     setMode(nextMode);
     setError(null);
+    setMessage(null);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -101,7 +108,12 @@ export function AuthPage() {
     const cleanUsername = username.trim();
     const cleanName = displayName.trim();
 
-    if (mode === 'register') {
+    if (mode === 'forgot') {
+      if (!email.trim()) {
+        setError('Please enter your email address.');
+        return;
+      }
+    } else if (mode === 'register') {
       if (!cleanName) {
         setError('Please enter your name.');
         return;
@@ -115,17 +127,20 @@ export function AuthPage() {
       return;
     }
 
-    if (password.length < 8) {
+    if (mode !== 'forgot' && password.length < 8) {
       setError('Password must be at least 8 characters.');
       return;
     }
 
     setSubmitting(true);
     try {
-      if (mode === 'login') {
+      if (mode === 'forgot') {
+        const result = await api.forgotPassword(email.trim());
+        setMessage(result.message);
+      } else if (mode === 'login') {
         await login(cleanUsername, password);
       } else {
-        await register(cleanUsername, cleanName, password);
+        await register(cleanUsername, cleanName, password, email.trim() || undefined);
       }
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not connect. Please try again.');
@@ -176,7 +191,7 @@ export function AuthPage() {
               </span>
               <div>
                 <strong>Chat and calls with friends</strong>
-                <p>Send group or private messages, start a group call, or call one friend.</p>
+                <p>Send room or private messages, join a room call, or call one friend.</p>
               </div>
             </li>
             <li>
@@ -228,14 +243,16 @@ export function AuthPage() {
             </button>
           </div>
 
-          <h2>{mode === 'login' ? 'Welcome back.' : 'Create your account.'}</h2>
+          <h2>{mode === 'login' ? 'Welcome back.' : mode === 'register' ? 'Create your account.' : 'Forgot your password?'}</h2>
           <p className="form-intro">
             {mode === 'login'
               ? 'Sign in to start a focus round and see your friends.'
-              : 'Pick a username and password. Friends see your name on the board.'}
+              : mode === 'register'
+                ? 'Pick a username and password. Add an email if you want password recovery.'
+                : 'Enter the verified email on your account and we will send a reset link.'}
           </p>
 
-          <div className="oauth-buttons">
+          {mode !== 'forgot' && <div className="oauth-buttons">
             <button
               type="button"
               className="oauth-button"
@@ -256,11 +273,11 @@ export function AuthPage() {
               <GithubMark />
               Continue with GitHub
             </button>
-          </div>
+          </div>}
 
-          <div className="auth-divider" role="separator">
+          {mode !== 'forgot' && <div className="auth-divider" role="separator">
             <span>or use your username</span>
-          </div>
+          </div>}
 
           <form onSubmit={handleSubmit} noValidate>
             {mode === 'register' && (
@@ -280,7 +297,7 @@ export function AuthPage() {
               </div>
             )}
 
-            <div className="form-field">
+            {mode !== 'forgot' && <div className="form-field">
               <label htmlFor="username">Username</label>
               <input
                 id="username"
@@ -298,9 +315,17 @@ export function AuthPage() {
               {mode === 'register' && (
                 <span className="field-hint">3–20 characters. Letters, numbers, or underscores.</span>
               )}
-            </div>
+            </div>}
 
-            <div className="form-field">
+            {mode !== 'login' && (
+              <div className="form-field">
+                <label htmlFor="email">Email{mode === 'register' ? ' (optional)' : ''}</label>
+                <input id="email" className="text-input" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" maxLength={254} disabled={submitting} />
+                {mode === 'register' && <span className="field-hint">Used only for verification and password recovery.</span>}
+              </div>
+            )}
+
+            {mode !== 'forgot' && <div className="form-field">
               <label htmlFor="password">Password</label>
               <div className="password-wrap">
                 <input
@@ -324,8 +349,9 @@ export function AuthPage() {
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
-            </div>
+            </div>}
 
+            {message && <p className="form-success" role="status">{message}</p>}
             {error && (
               <p className="form-error" role="alert">
                 {error}
@@ -336,16 +362,29 @@ export function AuthPage() {
               {submitting ? (
                 <>
                   <LoaderCircle size={18} className="spin" />
-                  {mode === 'login' ? 'Signing in…' : 'Creating account…'}
+                  {mode === 'login' ? 'Signing in…' : mode === 'register' ? 'Creating account…' : 'Sending link…'}
                 </>
               ) : (
                 <>
-                  {mode === 'login' ? 'Sign in' : 'Create account'}
+                  {mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Send reset link'}
                   <ArrowRight size={18} />
                 </>
               )}
             </button>
           </form>
+          {mode === 'login' && (
+            <button type="button" className="auth-text-button" onClick={() => switchMode('forgot')}>
+              Forgot password?
+            </button>
+          )}
+          {mode === 'forgot' && (
+            <button type="button" className="auth-text-button" onClick={() => switchMode('login')}>
+              Back to sign in
+            </button>
+          )}
+          <p className="auth-legal">
+            By continuing, you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.
+          </p>
         </div>
       </section>
     </div>

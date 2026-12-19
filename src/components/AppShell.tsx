@@ -169,6 +169,12 @@ export function AppShell() {
         <Outlet />
       </main>
 
+      <footer className="app-footer">
+        <Link to="/privacy">Privacy</Link>
+        <Link to="/terms">Terms</Link>
+        {user.isAdmin && <Link to="/admin">Reports</Link>}
+      </footer>
+
       {notice && (
         <div className={`toast toast-${notice.tone}`} role="status" aria-live="polite">
           {notice.tone === 'success' && <CheckCircle2 size={18} />}
@@ -192,11 +198,9 @@ export function AppShell() {
         <div className="call-bar glass-panel" role="status" aria-live="polite">
           <span className="call-bar-dot" aria-hidden="true" />
           <span className="call-bar-label">
-            {activeCall.scope === 'group'
-              ? 'Group call'
-              : activeCall.scope === 'room'
-                ? 'Room call'
-                : `Call with ${activeCall.target.displayName}`}
+            {activeCall.scope === 'room'
+              ? 'Room call'
+              : `Call with ${activeCall.target.displayName}`}
             {speaking && <span className="speaking-pill">Speaking</span>}
           </span>
           <button type="button" className="btn btn-small call-bar-btn" onClick={toggleMute}>

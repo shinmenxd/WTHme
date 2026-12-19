@@ -4,6 +4,21 @@ export type User = {
   displayName: string;
   avatar: string | null;
   hideFromCompare?: boolean;
+  email?: string | null;
+  emailVerified?: boolean;
+  timezone?: string;
+  isAdmin?: boolean;
+  hasPassword?: boolean;
+};
+
+export type AccountSession = {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  expiresAt: string;
+  userAgent: string | null;
+  ip: string | null;
+  current: boolean;
 };
 
 export type Task = {
@@ -55,31 +70,83 @@ export type MemberStatus = {
   taskTitle: string | null;
 };
 
+export type RoomRole = 'owner' | 'moderator' | 'member';
+
 export type RoomMember = {
   userId: number;
   username: string;
   displayName: string;
   avatar: string | null;
+  role?: RoomRole;
   voice: boolean;
   speaking?: boolean;
   status: MemberStatus;
 };
 
+export type RoomMemberRecord = {
+  userId: number;
+  username: string;
+  displayName: string;
+  avatar: string | null;
+  role: RoomRole;
+  joinedAt: string;
+  banned: boolean;
+  bannedAt: string | null;
+  banReason: string | null;
+};
+
+export type RoomTimer = {
+  status: 'idle' | 'running' | 'paused';
+  phase: 'focus' | 'short' | 'long';
+  round: number;
+  durationSeconds: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  endsAt: number | null;
+  durations: {
+    focusSeconds: number;
+    shortBreakSeconds: number;
+    longBreakSeconds: number;
+    longBreakEvery: number;
+  };
+  runId: string | null;
+  updatedAt: number | null;
+};
+
+export type RoomInvite = {
+  id: number;
+  roomId: number;
+  createdBy: number | null;
+  createdAt: string;
+  expiresAt: number | null;
+  maxUses: number | null;
+  uses: number;
+  revokedAt: string | null;
+  active?: boolean;
+};
+
 export type RoomState = {
   id: number;
   name: string;
+  visibility: 'public' | 'private';
   createdBy: number | null;
+  ownerId: number | null;
   createdAt: string;
+  memberCount: number;
+  timer: RoomTimer;
   members: RoomMember[];
+  role?: RoomRole | null;
+  isMember?: boolean;
 };
 
-export type RoomSummary = {
-  id: number;
-  name: string;
-  createdBy: number | null;
-  createdAt: string;
+export type RoomSummary = Omit<RoomState, 'members'> & {
   onlineCount: number;
   members: RoomMember[];
+  banned?: boolean;
+};
+
+export type RoomDetails = Omit<RoomState, 'members'> & {
+  members?: RoomMemberRecord[];
 };
 
 export type ChatUser = {
@@ -106,7 +173,6 @@ export type IncomingCall = {
 
 export type ActiveCall =
   | { scope: 'room'; roomId: number }
-  | { scope: 'group' }
   | { scope: 'dm'; target: ChatUser };
 
 export type ChatMessage = {
@@ -115,6 +181,7 @@ export type ChatMessage = {
   senderName: string;
   senderAvatar: string | null;
   recipientId: number | null;
+  roomId: number | null;
   body: string;
   createdAt: string;
 };
@@ -202,4 +269,24 @@ export type Notice = {
   id: number;
   text: string;
   tone: NoticeTone;
+};
+
+
+export type BlockedUser = ChatUser & { blockedAt: string };
+
+export type ReportReason = 'spam' | 'harassment' | 'abuse' | 'inappropriate' | 'impersonation' | 'other';
+
+export type AdminReport = {
+  id: number;
+  reporterId: number | null;
+  reporterName: string | null;
+  targetType: 'user' | 'message' | 'room';
+  targetId: string;
+  reason: ReportReason;
+  details: string | null;
+  status: 'open' | 'actioned' | 'dismissed';
+  createdAt: string;
+  reviewedAt: string | null;
+  reviewedBy: number | null;
+  resolution: string | null;
 };

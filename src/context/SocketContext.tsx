@@ -15,7 +15,6 @@ import type {
   ChatMessage,
   ChatUser,
   DirectoryUser,
-  GroupCallInfo,
   IncomingCall,
   MemberStatus,
   PeerInfo,
@@ -31,7 +30,6 @@ type SocketContextValue = {
   activeRoom: RoomState | null;
   socketError: string | null;
   directory: DirectoryUser[];
-  groupCall: GroupCallInfo;
   incomingCall: IncomingCall | null;
   activeCall: ActiveCall | null;
   voiceOn: boolean;
@@ -48,11 +46,12 @@ type SocketContextValue = {
   toggleMute: () => void;
   toggleDeafen: () => void;
   setStatus: (status: MemberStatus) => void;
-  startGroupVoice: () => Promise<void>;
   startDirectCall: (target: ChatUser) => Promise<void>;
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => void;
-  sendChat: (toUserId: number | null, body: string) => boolean;
+  sendChat: (toUserId: number, body: string) => boolean;
+  sendRoomChat: (roomId: number, body: string) => boolean;
+  controlRoomTimer: (roomId: number, action: string, durations?: Record<string, number>) => boolean;
   subscribeChat: (listener: (message: ChatMessage) => void) => () => void;
 };
 
@@ -85,7 +84,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [activeRoom, setActiveRoom] = useState<RoomState | null>(null);
   const [socketError, setSocketError] = useState<string | null>(null);
   const [directory, setDirectory] = useState<DirectoryUser[]>([]);
-  const [groupCall, setGroupCall] = useState<GroupCallInfo>({ count: 0, members: [] });
   const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -408,11 +406,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     await joinCall({ scope: 'room', roomId: room.id }, { scope: 'room', roomId: room.id });
   }, [joinCall]);
 
-  const startGroupVoice = useCallback(async () => {
-    if (voiceOnRef.current && activeCallRef.current?.scope === 'group') return;
-    await joinCall({ scope: 'group' }, { scope: 'group' });
-  }, [joinCall]);
-
   const startDirectCall = useCallback(
     async (target: ChatUser) => {
       await joinCall({ scope: 'dm', toUserId: target.userId }, { scope: 'dm', target });
@@ -466,8 +459,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       switch (msg.type) {
         case 'hello': {
           if (Array.isArray(msg.rooms)) setLobby(msg.rooms as RoomSummary[]);
-          const initialGroup = msg.groupCall as GroupCallInfo | undefined;
-          if (initialGroup && typeof initialGroup.count === 'number') setGroupCall(initialGroup);
           break;
         }
 
@@ -481,23 +472,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           break;
         }
 
-        case 'calls.update': {
-          const group = msg.group as GroupCallInfo | undefined;
-          if (group && typeof group.count === 'number') {
-            setGroupCall({
-              count: group.count,
-              members: Array.isArray(group.members) ? (group.members as ChatUser[]) : [],
-            });
-          }
-          break;
-        }
-
         case 'room.state': {
           const room = msg.room as RoomState | undefined;
           if (!room || typeof room.id !== 'number') break;
           if (activeRoomIntentRef.current === room.id) {
             activeRoomRef.current = room;
             setActiveRoom(room);
+            setSocketError(null);
           }
           break;
         }
@@ -648,6 +629,15 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           break;
         }
 
+        case 'room.deleted': {
+          if (Number(msg.roomId) === activeRoomIntentRef.current) {
+            activeRoomRef.current = null;
+            setActiveRoom(null);
+            setSocketError('This room was deleted by its owner.');
+          }
+          break;
+        }
+
         case 'error': {
           if (typeof msg.message === 'string') setSocketError(msg.message);
           break;
@@ -703,8 +693,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
             setActiveCall(null);
           } else if (call.scope === 'room') {
             socket.send(JSON.stringify({ type: 'voice.join', scope: 'room', roomId: call.roomId }));
-          } else if (call.scope === 'group') {
-            socket.send(JSON.stringify({ type: 'voice.join', scope: 'group' }));
           } else {
             socket.send(
               JSON.stringify({ type: 'voice.join', scope: 'dm', toUserId: call.target.userId }),
@@ -828,11 +816,26 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   );
 
   const sendChat = useCallback(
-    (toUserId: number | null, body: string): boolean => {
+    (toUserId: number, body: string): boolean => {
       const clean = body.trim();
       if (!clean) return false;
       return send({ type: 'chat.send', toUserId, body: clean });
     },
+    [send],
+  );
+
+  const sendRoomChat = useCallback(
+    (roomId: number, body: string): boolean => {
+      const clean = body.trim();
+      if (!clean) return false;
+      return send({ type: 'chat.send', roomId, body: clean });
+    },
+    [send],
+  );
+
+  const controlRoomTimer = useCallback(
+    (roomId: number, action: string, durations?: Record<string, number>): boolean =>
+      send({ type: 'room.timer', roomId, action, durations }),
     [send],
   );
 
@@ -850,7 +853,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       activeRoom,
       socketError,
       directory,
-      groupCall,
       incomingCall,
       activeCall,
       voiceOn,
@@ -867,11 +869,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       toggleMute,
       toggleDeafen,
       setStatus,
-      startGroupVoice,
       startDirectCall,
       acceptIncomingCall,
       declineIncomingCall,
       sendChat,
+      sendRoomChat,
+      controlRoomTimer,
       subscribeChat,
     }),
     [
@@ -880,7 +883,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       activeRoom,
       socketError,
       directory,
-      groupCall,
       incomingCall,
       activeCall,
       voiceOn,
@@ -897,11 +899,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       toggleMute,
       toggleDeafen,
       setStatus,
-      startGroupVoice,
       startDirectCall,
       acceptIncomingCall,
       declineIncomingCall,
       sendChat,
+      sendRoomChat,
+      controlRoomTimer,
       subscribeChat,
     ],
   );

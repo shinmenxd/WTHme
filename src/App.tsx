@@ -13,6 +13,8 @@ import { ChatPage } from './pages/ChatPage';
 import { ComparePage } from './pages/ComparePage';
 import { LearningPage } from './pages/LearningPage';
 import { PublicSharePage } from './pages/PublicSharePage';
+import { PrivacyPage, TermsPage } from './pages/LegalPages';
+import { AdminPage, InvitePage, ResetPasswordPage } from './pages/AccountPages';
 
 function AuthGate() {
   const { user, loading } = useAuth();
@@ -42,6 +44,8 @@ function AuthGate() {
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/compare" element={<ComparePage />} />
             <Route path="/learning" element={<LearningPage />} />
+            <Route path="/invite/:token" element={<InvitePage />} />
+            <Route path="/admin" element={<AdminPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
@@ -56,6 +60,9 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/share/:token" element={<PublicSharePage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="*" element={<AuthGate />} />
         </Routes>
       </BrowserRouter>

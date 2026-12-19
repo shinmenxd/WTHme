@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, LoaderCircle, Mic, Plus, Users, WifiOff } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRight, LoaderCircle, Lock, Mic, Plus, Users, WifiOff } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { useSocket } from '../context/SocketContext';
 import { useStudy } from '../context/PomodoroContext';
@@ -15,6 +15,8 @@ export function RoomsPage() {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [visibility, setVisibility] = useState<'public' | 'private'>('public');
+  const [joiningId, setJoiningId] = useState<number | null>(null);
 
   const sortedRooms = [...lobby].sort((a, b) => b.onlineCount - a.onlineCount || a.id - b.id);
 
@@ -28,7 +30,7 @@ export function RoomsPage() {
     setError(null);
     setCreating(true);
     try {
-      const result = await api.createRoom(cleanName);
+      const result = await api.createRoom(cleanName, visibility);
       setName('');
       navigate(`/rooms/${result.room.id}`);
     } catch (caught) {
@@ -38,6 +40,24 @@ export function RoomsPage() {
     } finally {
       setCreating(false);
     }
+  };
+
+  const enterRoom = async (roomId: number, isMember?: boolean) => {
+    setError(null);
+    if (!isMember) {
+      setJoiningId(roomId);
+      try {
+        await api.joinRoom(roomId);
+      } catch (caught) {
+        const message = caught instanceof ApiError ? caught.message : 'Could not join this room.';
+        setError(message);
+        notify(message, 'error');
+        setJoiningId(null);
+        return;
+      }
+      setJoiningId(null);
+    }
+    navigate(`/rooms/${roomId}`);
   };
 
   return (
@@ -56,7 +76,7 @@ export function RoomsPage() {
           <WifiOff size={17} aria-hidden="true" />
           <span>
             {connection === 'replaced'
-              ? 'This tab is disconnected because Study Nook is open in another tab.'
+              ? 'This tab is disconnected because Wthme is open in another tab.'
               : 'Live rooms are reconnecting. You can still create a room; people will appear once the connection returns.'}
           </span>
         </div>
@@ -65,7 +85,7 @@ export function RoomsPage() {
       <section className="card create-card" aria-labelledby="create-room-heading">
         <div className="create-copy">
           <h2 id="create-room-heading">Start a new room</h2>
-          <p>Give it a name your friends will recognize. Anyone with an account can enter.</p>
+          <p>Public rooms can be found by signed-in students. Private rooms need an invite link.</p>
         </div>
         <form className="create-form" onSubmit={handleCreate}>
           <label className="sr-only" htmlFor="room-name">
@@ -81,6 +101,11 @@ export function RoomsPage() {
             maxLength={40}
             disabled={creating}
           />
+          <label className="sr-only" htmlFor="room-visibility">Room visibility</label>
+          <select id="room-visibility" className="text-input room-visibility" value={visibility} onChange={(event) => setVisibility(event.target.value as 'public' | 'private')} disabled={creating}>
+            <option value="public">Public</option>
+            <option value="private">Private · invite only</option>
+          </select>
           <button type="submit" className="btn btn-clay" disabled={creating}>
             {creating ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
             Create room
@@ -121,7 +146,7 @@ export function RoomsPage() {
               return (
                 <article key={room.id} className={`card room-card${live ? ' is-live' : ''}`}>
                   <div className="room-card-top">
-                    <h3>{room.name}</h3>
+                    <h3>{room.visibility === 'private' && <Lock size={16} aria-label="Private room" />} {room.name}</h3>
                     <span className={`live-pill${live ? ' is-live' : ''}`}>
                       {live && <span className="live-dot" aria-hidden="true" />}
                       {live
@@ -151,6 +176,7 @@ export function RoomsPage() {
                     )}
                   </div>
 
+                  <p className="room-meta-line">{room.visibility === 'private' ? 'Private' : 'Public'} · {room.memberCount} {plural(room.memberCount, 'member')} · shared timer {room.timer.status}</p>
                   <div className="room-card-foot">
                     {voiceCount > 0 && (
                       <span className="room-voice-line">
@@ -160,13 +186,10 @@ export function RoomsPage() {
                           : `${voiceCount} people are in a call`}
                       </span>
                     )}
-                    <Link
-                      to={`/rooms/${room.id}`}
-                      className={`room-enter${live ? '' : ' quiet'}`}
-                    >
-                      Enter room
+                    <button type="button" className={`room-enter${live ? '' : ' quiet'}`} disabled={joiningId === room.id || room.banned} onClick={() => void enterRoom(room.id, room.isMember)}>
+                      {room.banned ? 'Banned' : joiningId === room.id ? 'Joining…' : room.isMember ? 'Enter room' : 'Join room'}
                       <ArrowRight size={17} aria-hidden="true" />
-                    </Link>
+                    </button>
                   </div>
                 </article>
               );

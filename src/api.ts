@@ -1,15 +1,22 @@
 import type {
+  AccountSession,
   ActivityEntry,
   ActivityKind,
   ActivityRange,
   ActivitySummary,
+  AdminReport,
+  BlockedUser,
   ChatMessage,
   DailyStat,
   Dashboard,
   LeaderboardRow,
   PublicShareData,
   Range,
-  RoomState,
+  ReportReason,
+  RoomDetails,
+  RoomInvite,
+  RoomMemberRecord,
+  RoomRole,
   ShareInfo,
   Task,
   User,
@@ -66,8 +73,14 @@ export const api = {
 
   oauthProviders: () => request<{ google: boolean; github: boolean }>('/api/auth/providers'),
 
-  register: (input: { username: string; displayName: string; password: string }) =>
-    request<{ user: User }>('/api/auth/register', {
+  register: (input: {
+    username: string;
+    displayName: string;
+    password: string;
+    email?: string;
+    timezone?: string;
+  }) =>
+    request<{ user: User; emailVerificationSent?: boolean }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(input),
     }),
@@ -80,11 +93,67 @@ export const api = {
 
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
 
+  verifyEmail: (token: string) =>
+    request<{ ok: true }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{ ok: true; message: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPasswordStatus: (token: string) =>
+    request<{ valid: boolean }>(`/api/auth/reset-password/${encodeURIComponent(token)}`),
+
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: true }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, password }),
+    }),
+
+  setAccountEmail: (email: string) =>
+    request<{ email: string; emailVerified: boolean; verificationSent: boolean }>('/api/account/email', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  resendEmailVerification: () =>
+    request<{ ok: true; verificationSent?: boolean; alreadyVerified?: boolean }>(
+      '/api/account/email/resend',
+      { method: 'POST' },
+    ),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: true; revokedOtherSessions: number }>('/api/account/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  accountSessions: () => request<{ sessions: AccountSession[] }>('/api/account/sessions'),
+
+  revokeSession: (id: string) =>
+    request<{ ok: true; signedOutCurrent: boolean }>(`/api/account/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  revokeOtherSessions: () =>
+    request<{ ok: true; revoked: number }>('/api/account/sessions/others', { method: 'DELETE' }),
+
+  deleteAccount: (confirmation: string, password: string) =>
+    request<{ ok: true }>('/api/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirmation, password }),
+    }),
+
   updateProfile: (input: {
     username: string;
     displayName: string;
     avatar: string | null;
     hideFromCompare?: boolean;
+    timezone?: string;
   }) =>
     request<{ user: User }>('/api/profile', {
       method: 'PATCH',
@@ -131,15 +200,102 @@ export const api = {
   leaderboard: (range: Range) =>
     request<{ range: Range; rows: LeaderboardRow[] }>(`/api/leaderboard?range=${range}`),
 
-  chatMessages: (withUserId: number | null) =>
-    request<{ messages: ChatMessage[] }>(
-      `/api/chat/messages?with=${withUserId == null ? 'group' : withUserId}`,
-    ),
+  chatMessages: (withUserId: number) =>
+    request<{ messages: ChatMessage[] }>(`/api/chat/messages?with=${withUserId}`),
 
-  createRoom: (name: string) =>
-    request<{ room: RoomState }>('/api/rooms', {
+  roomMessages: (roomId: number) =>
+    request<{ messages: ChatMessage[] }>(`/api/rooms/${roomId}/messages`),
+
+  createRoom: (name: string, visibility: 'public' | 'private' = 'public') =>
+    request<{ room: RoomDetails }>('/api/rooms', {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, visibility }),
+    }),
+
+  room: (roomId: number) => request<{ room: RoomDetails }>(`/api/rooms/${roomId}`),
+
+  updateRoom: (roomId: number, input: { name?: string; visibility?: 'public' | 'private' }) =>
+    request<{ room: RoomDetails }>(`/api/rooms/${roomId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+
+  deleteRoom: (roomId: number) =>
+    request<{ ok: true }>(`/api/rooms/${roomId}`, { method: 'DELETE' }),
+
+  joinRoom: (roomId: number) =>
+    request<{ room: RoomDetails; joined: boolean }>(`/api/rooms/${roomId}/join`, { method: 'POST' }),
+
+  leaveRoomMembership: (roomId: number) =>
+    request<{ ok: true }>(`/api/rooms/${roomId}/leave`, { method: 'POST' }),
+
+  roomMembers: (roomId: number) =>
+    request<{ members: RoomMemberRecord[] }>(`/api/rooms/${roomId}/members`),
+
+  setRoomMemberRole: (roomId: number, userId: number, role: Exclude<RoomRole, 'owner'>) =>
+    request<{ membership: RoomMemberRecord }>(`/api/rooms/${roomId}/members/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    }),
+
+  removeRoomMember: (roomId: number, userId: number) =>
+    request<{ ok: true }>(`/api/rooms/${roomId}/members/${userId}`, { method: 'DELETE' }),
+
+  setRoomMemberBan: (roomId: number, userId: number, banned: boolean) =>
+    request<{ banned: boolean }>(`/api/rooms/${roomId}/members/${userId}/ban`, {
+      method: 'POST',
+      body: JSON.stringify({ banned }),
+    }),
+
+  transferRoom: (roomId: number, userId: number) =>
+    request<{ room: RoomDetails }>(`/api/rooms/${roomId}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
+
+  roomInvites: (roomId: number) =>
+    request<{ invites: RoomInvite[] }>(`/api/rooms/${roomId}/invites`),
+
+  createRoomInvite: (roomId: number, expiresInHours: number, maxUses: number | null) =>
+    request<{ invite: RoomInvite; token: string }>(`/api/rooms/${roomId}/invites`, {
+      method: 'POST',
+      body: JSON.stringify({ expiresInHours, maxUses }),
+    }),
+
+  revokeRoomInvite: (roomId: number, inviteId: number) =>
+    request<{ ok: true }>(`/api/rooms/${roomId}/invites/${inviteId}`, { method: 'DELETE' }),
+
+  acceptRoomInvite: (token: string) =>
+    request<{ room: RoomDetails; joined: boolean }>(`/api/invites/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+    }),
+
+  blockedUsers: () => request<{ blocked: BlockedUser[] }>('/api/blocks'),
+
+  blockUser: (userId: number) =>
+    request<{ ok: true }>('/api/blocks', { method: 'POST', body: JSON.stringify({ userId }) }),
+
+  unblockUser: (userId: number) =>
+    request<{ ok: true }>(`/api/blocks/${userId}`, { method: 'DELETE' }),
+
+  report: (input: {
+    targetType: 'user' | 'message' | 'room';
+    targetId: number;
+    reason: ReportReason;
+    details?: string;
+  }) =>
+    request<{ ok: true; reportId: number }>('/api/reports', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  adminReports: (status?: AdminReport['status']) =>
+    request<{ reports: AdminReport[] }>(`/api/admin/reports${status ? `?status=${status}` : ''}`),
+
+  adminReportAction: (id: number, action: string) =>
+    request<{ ok: true; report: AdminReport }>(`/api/admin/reports/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action }),
     }),
 
   activityEntries: () => request<{ entries: ActivityEntry[] }>('/api/activity'),
@@ -194,4 +350,19 @@ export const api = {
 
   publicShare: (token: string) =>
     request<PublicShareData>(`/api/public/share/${encodeURIComponent(token)}`),
+
+  exportAccount: async () => {
+    const response = await fetch('/api/account/export', { credentials: 'same-origin' });
+    if (!response.ok) {
+      let message = 'Could not export your data.';
+      try {
+        const data = (await response.json()) as { error?: string };
+        if (data.error) message = data.error;
+      } catch {
+        // Keep the plain message above.
+      }
+      throw new ApiError(message, response.status);
+    }
+    return response.blob();
+  },
 };

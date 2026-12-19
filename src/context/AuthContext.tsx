@@ -7,12 +7,15 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
-  register: (username: string, displayName: string, password: string) => Promise<void>;
+  register: (username: string, displayName: string, password: string, email?: string) => Promise<void>;
+  refreshUser: () => Promise<void>;
+  clearUser: () => void;
   updateProfile: (input: {
     username: string;
     displayName: string;
     avatar: string | null;
     hideFromCompare?: boolean;
+    timezone?: string;
   }) => Promise<void>;
   logout: () => Promise<void>;
 };
@@ -25,8 +28,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .me()
+    const verifyToken = new URLSearchParams(window.location.search).get('verifyEmail');
+    const load = async () => {
+      if (verifyToken) {
+        try {
+          await api.verifyEmail(verifyToken);
+          window.sessionStorage.setItem('wthme-auth-message', 'Your email address is verified.');
+        } catch {
+          window.sessionStorage.setItem(
+            'wthme-auth-message',
+            'That email verification link is invalid or has expired.',
+          );
+        }
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      return api.me();
+    };
+    load()
       .then((result) => {
         if (!cancelled) setUser(result.user);
       })
@@ -46,10 +64,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user);
   }, []);
 
-  const register = useCallback(async (username: string, displayName: string, password: string) => {
-    const result = await api.register({ username, displayName, password });
+  const register = useCallback(
+    async (username: string, displayName: string, password: string, email?: string) => {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const result = await api.register({ username, displayName, password, email, timezone });
+      setUser(result.user);
+    },
+    [],
+  );
+
+  const refreshUser = useCallback(async () => {
+    const result = await api.me();
     setUser(result.user);
   }, []);
+
+  const clearUser = useCallback(() => setUser(null), []);
 
   const updateProfile = useCallback(
     async (input: {
@@ -57,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       displayName: string;
       avatar: string | null;
       hideFromCompare?: boolean;
+      timezone?: string;
     }) => {
       const result = await api.updateProfile(input);
       setUser(result.user);
@@ -73,8 +103,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, register, updateProfile, logout }),
-    [user, loading, login, register, updateProfile, logout],
+    () => ({ user, loading, login, register, refreshUser, clearUser, updateProfile, logout }),
+    [user, loading, login, register, refreshUser, clearUser, updateProfile, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

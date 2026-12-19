@@ -1,176 +1,107 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import {
-  LoaderCircle,
-  MessageCircle,
-  Mic,
-  MicOff,
-  Phone,
-  PhoneOff,
-  Send,
-  Users,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Ban, Flag, LoaderCircle, MessageCircle, Mic, MicOff, Phone, PhoneOff, Send, Users, Volume2, VolumeX } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
-import { formatChatTime, plural } from '../lib/format';
-import type { ChatMessage } from '../types';
+import { formatChatTime } from '../lib/format';
+import type { BlockedUser, ChatMessage, ReportReason } from '../types';
 
-type ThreadKey = 'group' | number;
-
-function keyFor(active: ThreadKey): string {
-  return active === 'group' ? 'group' : String(active);
-}
+const REPORT_REASONS: { value: ReportReason; label: string }[] = [
+  { value: 'harassment', label: 'Harassment' },
+  { value: 'spam', label: 'Spam' },
+  { value: 'abuse', label: 'Abuse' },
+  { value: 'inappropriate', label: 'Inappropriate content' },
+  { value: 'impersonation', label: 'Impersonation' },
+  { value: 'other', label: 'Other' },
+];
 
 export function ChatPage() {
   const { user } = useAuth();
-  const {
-    connection,
-    directory,
-    groupCall,
-    activeCall,
-    voiceOn,
-    muted,
-    deafened,
-    speaking,
-    voiceBusy,
-    voiceError,
-    peers,
-    startGroupVoice,
-    startDirectCall,
-    stopVoice,
-    toggleMute,
-    toggleDeafen,
-    sendChat,
-    subscribeChat,
-  } = useSocket();
-
+  const socket = useSocket();
   const myId = user?.id ?? -1;
-  const [active, setActive] = useState<ThreadKey>('group');
+  const [active, setActive] = useState<number | null>(null);
   const [threads, setThreads] = useState<Record<string, ChatMessage[]>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
-  const [loadingKey, setLoadingKey] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<BlockedUser[]>([]);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [reportReason, setReportReason] = useState<ReportReason>('harassment');
   const listRef = useRef<HTMLDivElement | null>(null);
-  const activeRef = useRef<ThreadKey>('group');
+  const activeRef = useRef<number | null>(null);
   activeRef.current = active;
 
-  const others = useMemo(
-    () => directory.filter((member) => member.userId !== myId),
-    [directory, myId],
-  );
-  const activeTarget = active === 'group' ? null : (others.find((member) => member.userId === active) ?? null);
-  const currentKey = keyFor(active);
-  const activeMessages = threads[currentKey] ?? [];
-  const onlineCount = directory.filter((member) => member.online).length;
+  const others = useMemo(() => socket.directory.filter((member) => member.userId !== myId), [socket.directory, myId]);
+  const activeTarget = active == null ? null : (others.find((member) => member.userId === active) ?? null);
+  const activeMessages = active == null ? [] : (threads[String(active)] ?? []);
+  const dmCallOn = socket.voiceOn && socket.activeCall?.scope === 'dm' && socket.activeCall.target.userId === activeTarget?.userId;
+  const dmPeer = activeTarget ? socket.peers.find((peer) => peer.userId === activeTarget.userId) : undefined;
 
-  const groupCallOn = voiceOn && activeCall?.scope === 'group';
-  const dmCallOn =
-    voiceOn && activeCall?.scope === 'dm' && activeCall.target.userId === activeTarget?.userId;
-  const dmPeer = activeTarget ? peers.find((peer) => peer.userId === activeTarget.userId) : undefined;
-  const connectedPeers = peers.filter((peer) => peer.state === 'connected').length;
-
-  let groupCallStatus = '';
-  if (groupCallOn) {
-    if (peers.length === 0) groupCallStatus = 'You are the only one in the call.';
-    else if (connectedPeers === peers.length) {
-      groupCallStatus = `In the call with ${connectedPeers} ${plural(connectedPeers, 'friend')}.`;
-    } else groupCallStatus = `Connecting to ${peers.length} ${plural(peers.length, 'friend')}…`;
-  }
-
-  let dmCallStatus = '';
-  if (dmCallOn && activeTarget) {
-    if (!dmPeer) dmCallStatus = `Calling ${activeTarget.displayName}…`;
-    else if (dmPeer.state === 'connected') dmCallStatus = `In call with ${activeTarget.displayName}.`;
-    else dmCallStatus = `Connecting to ${activeTarget.displayName}…`;
-  }
-
-  // New messages from the live socket go into the right thread.
   useEffect(() => {
-    return subscribeChat((message) => {
-      const key =
-        message.recipientId == null
-          ? 'group'
-          : String(message.senderId === myId ? message.recipientId : message.senderId);
+    if (active == null && others.length > 0) setActive(others[0].userId);
+  }, [active, others]);
 
-      setThreads((previous) => {
-        const existing = previous[key] ?? [];
-        if (existing.some((item) => item.id === message.id)) return previous;
-        return {
-          ...previous,
-          [key]: [...existing, message].sort((a, b) => a.id - b.id),
-        };
-      });
+  useEffect(() => {
+    api.blockedUsers().then((result) => setBlocked(result.blocked)).catch(() => setBlocked([]));
+  }, []);
 
-      const viewing = keyFor(activeRef.current);
-      if (viewing !== key) {
-        setUnread((previous) => ({ ...previous, [key]: (previous[key] ?? 0) + 1 }));
-      }
+  useEffect(() => socket.subscribeChat((message) => {
+    if (message.roomId != null || message.recipientId == null) return;
+    const otherId = message.senderId === myId ? message.recipientId : message.senderId;
+    const key = String(otherId);
+    setThreads((previous) => {
+      const existing = previous[key] ?? [];
+      if (existing.some((item) => item.id === message.id)) return previous;
+      return { ...previous, [key]: [...existing, message].sort((a, b) => a.id - b.id) };
     });
-  }, [subscribeChat, myId]);
+    if (activeRef.current !== otherId) setUnread((previous) => ({ ...previous, [key]: (previous[key] ?? 0) + 1 }));
+  }), [socket, myId]);
 
-  // Show the right conversation when a private call starts or is accepted.
   useEffect(() => {
-    if (!voiceOn || activeCall?.scope !== 'dm') return;
-    const targetId = activeCall.target.userId;
-    if (active === targetId) return;
-    setActive(targetId);
-    setUnread((previous) => ({ ...previous, [String(targetId)]: 0 }));
-  }, [voiceOn, activeCall, active]);
+    if (socket.voiceOn && socket.activeCall?.scope === 'dm') setActive(socket.activeCall.target.userId);
+  }, [socket.voiceOn, socket.activeCall]);
 
-  // Load saved history when a conversation is opened.
   useEffect(() => {
+    if (active == null) return;
     let cancelled = false;
-    const key = keyFor(active);
+    const key = String(active);
     setError(null);
-    setLoadingKey(key);
+    setLoading(true);
     setUnread((previous) => ({ ...previous, [key]: 0 }));
-
-    api
-      .chatMessages(active === 'group' ? null : active)
+    api.chatMessages(active)
       .then((result) => {
         if (cancelled) return;
         setThreads((previous) => {
           const merged = [...(previous[key] ?? [])];
-          for (const message of result.messages) {
-            if (!merged.some((item) => item.id === message.id)) merged.push(message);
-          }
-          merged.sort((a, b) => a.id - b.id);
-          return { ...previous, [key]: merged };
+          for (const message of result.messages) if (!merged.some((item) => item.id === message.id)) merged.push(message);
+          return { ...previous, [key]: merged.sort((a, b) => a.id - b.id) };
         });
       })
       .catch((caught: unknown) => {
-        if (cancelled) return;
-        setError(caught instanceof ApiError ? caught.message : 'Could not load messages.');
+        if (!cancelled) setError(caught instanceof ApiError ? caught.message : 'Could not load messages.');
       })
       .finally(() => {
-        if (!cancelled) setLoadingKey((current) => (current === key ? null : current));
+        if (!cancelled) setLoading(false);
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [active, myId]);
+    return () => { cancelled = true; };
+  }, [active]);
 
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [currentKey, activeMessages.length, loadingKey]);
+  }, [active, activeMessages.length, loading]);
 
   if (!user) return null;
 
-  const handleSend = (event: FormEvent<HTMLFormElement>) => {
+  const handleSend = (event: FormEvent) => {
     event.preventDefault();
     const body = draft.trim();
-    if (!body) return;
-    if (active !== 'group' && !activeTarget) return;
-
-    const sent = sendChat(active === 'group' ? null : active, body);
-    if (!sent) {
+    if (!body || active == null) return;
+    if (!socket.sendChat(active, body)) {
       setError('Chat is reconnecting. Try sending again in a moment.');
       return;
     }
@@ -185,374 +116,158 @@ export function ChatPage() {
     }
   };
 
-  const openThread = (next: ThreadKey) => {
-    setActive(next);
-    setDraft('');
-    setError(null);
-    setUnread((previous) => ({ ...previous, [keyFor(next)]: 0 }));
+  const showError = (caught: unknown, fallback: string) => setError(caught instanceof ApiError ? caught.message : fallback);
+
+  const blockActive = async () => {
+    if (!activeTarget || !window.confirm(`Block ${activeTarget.displayName}? They will not be able to message or call you.`)) return;
+    try {
+      await api.blockUser(activeTarget.userId);
+      setBlocked((previous) => [...previous, { ...activeTarget, blockedAt: new Date().toISOString() }]);
+      setActive(null);
+      setNotice(`${activeTarget.displayName} is blocked.`);
+    } catch (caught) { showError(caught, 'Could not block this person.'); }
   };
 
-  const callLabel = activeTarget
-    ? activeTarget.online
-      ? `Call ${activeTarget.displayName}`
-      : `${activeTarget.displayName} is offline`
-    : 'Private chat';
+  const report = async (targetType: 'user' | 'message', targetId: number) => {
+    try {
+      await api.report({ targetType, targetId, reason: reportReason });
+      setNotice('Report sent. An administrator can review it.');
+    } catch (caught) { showError(caught, 'Could not send the report.'); }
+  };
+
+  const unblock = async (person: BlockedUser) => {
+    try {
+      await api.unblockUser(person.userId);
+      setBlocked((previous) => previous.filter((item) => item.userId !== person.userId));
+      setNotice(`${person.displayName} is unblocked.`);
+    } catch (caught) { showError(caught, 'Could not unblock this person.'); }
+  };
 
   return (
     <>
       <div className="page-head">
         <div>
-          <h1>Chat</h1>
-          <p className="page-sub">
-            Talk with everyone in one room or send a private message. Start a group call, or call
-            one friend directly.
-          </p>
+          <h1>Private chat</h1>
+          <p className="page-sub">Message or call one friend. Group conversation now lives inside each study room.</p>
         </div>
+        <Link className="btn btn-soft" to="/rooms"><Users size={17} /> Open rooms</Link>
       </div>
 
       <div className="chat-shell glass-panel">
-        <aside className="chat-sidebar" aria-label="Conversations">
-          <div className="chat-sidebar-title">Conversations</div>
-
-          <button
-            type="button"
-            className={`chat-thread${active === 'group' ? ' is-active' : ''}`}
-            onClick={() => openThread('group')}
-          >
-            <span className="chat-group-avatar" aria-hidden="true">
-              <Users size={19} />
-            </span>
-            <span className="chat-thread-info">
-              <span className="chat-thread-name">Everyone</span>
-              <span className="chat-thread-sub">Group chat · {onlineCount} online</span>
-            </span>
-            {groupCall.count > 0 && (
-              <span className="call-dot" title="Group call is live" aria-label="Group call is live">
-                <Mic size={12} aria-hidden="true" />
-              </span>
-            )}
-            {(unread.group ?? 0) > 0 && <span className="unread-badge">{unread.group}</span>}
-          </button>
-
-          <div className="chat-section-label">Private chats</div>
+        <aside className="chat-sidebar" aria-label="Private conversations">
+          <div className="chat-sidebar-title">Friends</div>
           <div className="chat-people-list">
             {others.length === 0 ? (
-              <p className="chat-empty-people">
-                No one else is here yet. When a friend creates an account, they show up here.
-              </p>
-            ) : (
-              others.map((person) => {
-                const unreadCount = unread[String(person.userId)] ?? 0;
-                return (
-                  <div
-                    key={person.userId}
-                    className={`chat-person-row${active === person.userId ? ' is-active' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className="chat-person"
-                      onClick={() => openThread(person.userId)}
-                    >
-                      <span className="chat-avatar-wrap">
-                        <Avatar
-                          userId={person.userId}
-                          name={person.displayName}
-                          avatar={person.avatar}
-                          size="sm"
-                        />
-                        {person.online && <span className="online-dot" aria-hidden="true" />}
-                      </span>
-                      <span className="chat-person-info">
-                        <span className="chat-person-name">{person.displayName}</span>
-                        <span className="chat-person-status">
-                          {person.online
-                            ? person.status?.kind === 'focus'
-                              ? person.status.taskTitle
-                                ? `Focusing: ${person.status.taskTitle}`
-                                : 'Focusing now'
-                              : person.status?.kind === 'break'
-                                ? 'On a break'
-                                : 'Online'
-                            : 'Offline'}
-                        </span>
-                      </span>
-                      {unreadCount > 0 && <span className="unread-badge">{unreadCount}</span>}
-                    </button>
-                    <button
-                      type="button"
-                      className="chat-call-btn"
-                      onClick={() => void startDirectCall(person)}
-                      disabled={!person.online || voiceBusy}
-                      aria-label={`Call ${person.displayName}`}
-                      title={person.online ? `Call ${person.displayName}` : `${person.displayName} is offline`}
-                    >
-                      <Phone size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })
-            )}
+              <p className="chat-empty-people">Join a room with a friend first. People you share a room with will appear here.</p>
+            ) : others.map((person) => (
+              <div key={person.userId} className={`chat-person-row${active === person.userId ? ' is-active' : ''}`}>
+                <button type="button" className="chat-person" onClick={() => { setActive(person.userId); setDraft(''); }}>
+                  <span className="chat-avatar-wrap">
+                    <Avatar userId={person.userId} name={person.displayName} avatar={person.avatar} size="sm" />
+                    {person.online && <span className="online-dot" aria-hidden="true" />}
+                  </span>
+                  <span className="chat-person-info">
+                    <span className="chat-person-name">{person.displayName}</span>
+                    <span className="chat-person-status">{person.online ? (person.status?.kind === 'focus' ? 'Focusing now' : person.status?.kind === 'break' ? 'On a break' : 'Online') : 'Offline'}</span>
+                  </span>
+                  {(unread[String(person.userId)] ?? 0) > 0 && <span className="unread-badge">{unread[String(person.userId)]}</span>}
+                </button>
+                <button type="button" className="chat-call-btn" onClick={() => void socket.startDirectCall(person)} disabled={!person.online || socket.voiceBusy} aria-label={`Call ${person.displayName}`}><Phone size={16} /></button>
+              </div>
+            ))}
           </div>
+          {blocked.length > 0 && (
+            <div className="blocked-list">
+              <div className="chat-section-label">Blocked</div>
+              {blocked.map((person) => (
+                <div className="blocked-row" key={person.userId}>
+                  <span>{person.displayName}</span>
+                  <button type="button" className="text-button" onClick={() => void unblock(person)}>Unblock</button>
+                </div>
+              ))}
+            </div>
+          )}
         </aside>
 
-        <section className="chat-main" aria-label={active === 'group' ? 'Group chat' : callLabel}>
+        <section className="chat-main" aria-label={activeTarget ? `Chat with ${activeTarget.displayName}` : 'Private chat'}>
           <header className="chat-head">
             <div className="chat-head-title">
-              {active === 'group' ? (
-                <span className="chat-group-avatar small" aria-hidden="true">
-                  <Users size={17} />
-                </span>
-              ) : (
-                activeTarget && (
-                  <Avatar
-                    userId={activeTarget.userId}
-                    name={activeTarget.displayName}
-                    avatar={activeTarget.avatar}
-                    size="sm"
-                  />
-                )
-              )}
+              {activeTarget && <Avatar userId={activeTarget.userId} name={activeTarget.displayName} avatar={activeTarget.avatar} size="sm" />}
               <div>
-                <h2>{active === 'group' ? 'Everyone' : (activeTarget?.displayName ?? 'Private chat')}</h2>
-                <p>
-                  {active === 'group'
-                    ? 'A group chat for every Wthme member.'
-                    : activeTarget
-                      ? activeTarget.online
-                        ? 'Online · private chat and call'
-                        : 'Offline · messages are saved for later'
-                      : 'Choose a friend from the list.'}
-                </p>
+                <h2>{activeTarget?.displayName ?? 'Choose a friend'}</h2>
+                <p>{activeTarget ? (activeTarget.online ? 'Online · private chat and call' : 'Offline · messages are saved for later') : 'Private messages stay between two people.'}</p>
               </div>
             </div>
-
-            {active === 'group' ? (
-              groupCallOn ? (
-                <div className="call-controls">
-                  <span className="call-live">
-                    <span className="live-dot" aria-hidden="true" />
-                    {groupCallStatus}
-                    {speaking && <span className="speaking-pill">Speaking</span>}
-                  </span>
-                  <button type="button" className="btn btn-soft btn-small" onClick={toggleMute}>
-                    {muted || deafened ? (
-                      <MicOff size={16} aria-hidden="true" />
-                    ) : (
-                      <Mic size={16} aria-hidden="true" />
-                    )}
-                    {muted || deafened ? 'Unmute' : 'Mute'}
+            {activeTarget && (
+              <div className="call-controls">
+                {dmCallOn ? (
+                  <>
+                    <span className="call-live"><span className="live-dot" />{dmPeer?.state === 'connected' ? `In call with ${activeTarget.displayName}` : `Calling ${activeTarget.displayName}…`}{socket.speaking && <span className="speaking-pill">Speaking</span>}</span>
+                    <button type="button" className="btn btn-soft btn-small" onClick={socket.toggleMute}>{socket.muted || socket.deafened ? <MicOff size={16} /> : <Mic size={16} />}{socket.muted || socket.deafened ? 'Unmute' : 'Mute'}</button>
+                    <button type="button" className="btn btn-soft btn-small" onClick={socket.toggleDeafen}>{socket.deafened ? <Volume2 size={16} /> : <VolumeX size={16} />}{socket.deafened ? 'Undeafen' : 'Deafen'}</button>
+                    <button type="button" className="btn btn-leave-light btn-small" onClick={socket.stopVoice}><PhoneOff size={16} />Leave</button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-moss" onClick={() => void socket.startDirectCall(activeTarget)} disabled={!activeTarget.online || socket.voiceBusy || socket.connection !== 'online'}>
+                    {socket.voiceBusy ? <LoaderCircle size={17} className="spin" /> : <Phone size={17} />}
+                    {activeTarget.online ? `Call ${activeTarget.displayName.split(' ')[0]}` : 'Offline'}
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-soft btn-small"
-                    onClick={toggleDeafen}
-                    aria-pressed={deafened}
-                  >
-                    {deafened ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
-                    {deafened ? 'Undeafen' : 'Deafen'}
-                  </button>
-                  <button type="button" className="btn btn-leave-light btn-small" onClick={stopVoice}>
-                    <PhoneOff size={16} aria-hidden="true" />
-                    Leave
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-moss"
-                  onClick={() => void startGroupVoice()}
-                  disabled={voiceBusy || connection !== 'online'}
-                >
-                  {voiceBusy ? (
-                    <LoaderCircle size={17} className="spin" aria-hidden="true" />
-                  ) : (
-                    <Phone size={17} aria-hidden="true" />
-                  )}
-                  {groupCall.count > 0 ? `Join group call (${groupCall.count})` : 'Start group call'}
-                </button>
-              )
-            ) : activeTarget ? (
-              dmCallOn ? (
-                <div className="call-controls">
-                  <span className="call-live">
-                    <span className="live-dot" aria-hidden="true" />
-                    {dmCallStatus}
-                    {speaking && <span className="speaking-pill">Speaking</span>}
-                    {dmPeer?.speaking && (
-                      <span className="speaking-pill is-other">
-                        {activeTarget?.displayName.split(' ')[0]} is speaking
-                      </span>
-                    )}
-                  </span>
-                  <button type="button" className="btn btn-soft btn-small" onClick={toggleMute}>
-                    {muted || deafened ? (
-                      <MicOff size={16} aria-hidden="true" />
-                    ) : (
-                      <Mic size={16} aria-hidden="true" />
-                    )}
-                    {muted || deafened ? 'Unmute' : 'Mute'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-soft btn-small"
-                    onClick={toggleDeafen}
-                    aria-pressed={deafened}
-                  >
-                    {deafened ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
-                    {deafened ? 'Undeafen' : 'Deafen'}
-                  </button>
-                  <button type="button" className="btn btn-leave-light btn-small" onClick={stopVoice}>
-                    <PhoneOff size={16} aria-hidden="true" />
-                    Leave
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-moss"
-                  onClick={() => void startDirectCall(activeTarget)}
-                  disabled={!activeTarget.online || voiceBusy || connection !== 'online'}
-                  title={
-                    activeTarget.online ? `Call ${activeTarget.displayName}` : `${activeTarget.displayName} is offline`
-                  }
-                >
-                  {voiceBusy ? (
-                    <LoaderCircle size={17} className="spin" aria-hidden="true" />
-                  ) : (
-                    <Phone size={17} aria-hidden="true" />
-                  )}
-                  {activeTarget.online ? `Call ${activeTarget.displayName.split(' ')[0]}` : 'Offline'}
-                </button>
-              )
-            ) : null}
+                )}
+              </div>
+            )}
           </header>
 
-          {(voiceError || error) && (
-            <p className="chat-call-error" role="alert">
-              {voiceError ?? error}
-            </p>
-          )}
-
-          {active === 'group' && groupCall.count > 0 && !groupCallOn && (
-            <div className="group-call-banner">
-              <span className="live-dot" aria-hidden="true" />
-              <span>
-                {groupCall.members.length > 0
-                  ? groupCall.members.map((member) => member.displayName).join(', ')
-                  : `${groupCall.count} ${plural(groupCall.count, 'person', 'people')}`}{' '}
-                {groupCall.count === 1 ? 'is' : 'are'} in the group call.
-                {peers
-                  .filter((peer) => peer.speaking)
-                  .map((peer) => ` · ${peer.displayName} is speaking`)
-                  .join('')}
-              </span>
-              <button
-                type="button"
-                className="btn btn-soft btn-small"
-                onClick={() => void startGroupVoice()}
-                disabled={voiceBusy || connection !== 'online'}
-              >
-                <Phone size={15} aria-hidden="true" />
-                Join
-              </button>
+          {activeTarget && (
+            <div className="safety-bar">
+              <label>Report reason
+                <select className="text-input" value={reportReason} onChange={(e) => setReportReason(e.target.value as ReportReason)}>
+                  {REPORT_REASONS.map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}
+                </select>
+              </label>
+              <button type="button" className="btn btn-soft btn-small" onClick={() => void report('user', activeTarget.userId)}><Flag size={15} /> Report</button>
+              <button type="button" className="btn btn-soft btn-small" onClick={() => void blockActive()}><Ban size={15} /> Block</button>
             </div>
           )}
 
+          {(socket.voiceError || error) && <p className="chat-call-error" role="alert">{socket.voiceError ?? error}</p>}
+          {notice && <p className="chat-notice" role="status">{notice}</p>}
+
           <div className="chat-messages" ref={listRef} aria-live="polite">
-            {loadingKey === currentKey && activeMessages.length === 0 ? (
-              <div className="chat-loading">
-                <LoaderCircle size={20} className="spin" aria-hidden="true" />
-                <span>Loading messages…</span>
-              </div>
+            {loading && activeMessages.length === 0 ? (
+              <div className="chat-loading"><LoaderCircle size={20} className="spin" /><span>Loading messages…</span></div>
             ) : activeMessages.length === 0 ? (
               <div className="chat-empty">
-                <span className="chat-empty-icon" aria-hidden="true">
-                  <MessageCircle size={24} />
-                </span>
+                <span className="chat-empty-icon"><MessageCircle size={24} /></span>
                 <strong>No messages yet</strong>
-                <p>
-                  {active === 'group'
-                    ? 'Say hello to everyone.'
-                    : activeTarget
-                      ? `Start a private chat with ${activeTarget.displayName}.`
-                      : 'Start the conversation.'}
-                </p>
+                <p>{activeTarget ? `Start a private chat with ${activeTarget.displayName}.` : 'Join a room to meet study friends.'}</p>
               </div>
-            ) : (
-              activeMessages.map((message) => {
-                const mine = message.senderId === myId;
-                const showSender = active === 'group' && !mine;
-                return (
-                  <div key={message.id} className={`chat-message${mine ? ' is-mine' : ''}`}>
-                    {!mine && (
-                      <Avatar
-                        userId={message.senderId}
-                        name={message.senderName}
-                        avatar={message.senderAvatar}
-                        size="sm"
-                      />
-                    )}
-                    <div className="chat-bubble-wrap">
-                      <div className="chat-meta">
-                        {showSender && <span className="chat-sender">{message.senderName}</span>}
-                        <span className="chat-time">{formatChatTime(message.createdAt)}</span>
-                      </div>
-                      <div className="chat-bubble">{message.body}</div>
+            ) : activeMessages.map((message) => {
+              const mine = message.senderId === myId;
+              return (
+                <div key={message.id} className={`chat-message${mine ? ' is-mine' : ''}`}>
+                  {!mine && <Avatar userId={message.senderId} name={message.senderName} avatar={message.senderAvatar} size="sm" />}
+                  <div className="chat-bubble-wrap">
+                    <div className="chat-meta">
+                      <span className="chat-time">{formatChatTime(message.createdAt)}</span>
+                      {!mine && <button type="button" className="message-report" onClick={() => void report('message', message.id)} aria-label="Report this message"><Flag size={13} /></button>}
                     </div>
+                    <div className="chat-bubble">{message.body}</div>
                   </div>
-                );
-              })
-            )}
+                </div>
+              );
+            })}
           </div>
 
           <form className="chat-composer" onSubmit={handleSend}>
-            <label className="sr-only" htmlFor="chat-input">
-              Type a message
-            </label>
-            <textarea
-              id="chat-input"
-              className="chat-input"
-              rows={1}
-              maxLength={1000}
-              placeholder={
-                connection !== 'online'
-                  ? 'Reconnecting to chat…'
-                  : active === 'group'
-                    ? 'Message everyone…'
-                    : `Message ${activeTarget?.displayName ?? 'your friend'}…`
-              }
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={handleComposerKey}
-              disabled={connection !== 'online'}
-            />
-            <button
-              type="submit"
-              className="btn btn-clay chat-send-btn"
-              disabled={!draft.trim() || connection !== 'online'}
-            >
-              <Send size={17} aria-hidden="true" />
-              Send
-            </button>
+            <label className="sr-only" htmlFor="chat-input">Type a message</label>
+            <textarea id="chat-input" className="chat-input" rows={1} maxLength={1000} placeholder={socket.connection !== 'online' ? 'Reconnecting to chat…' : activeTarget ? `Message ${activeTarget.displayName}…` : 'Choose a friend first'} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={handleComposerKey} disabled={socket.connection !== 'online' || !activeTarget} />
+            <button type="submit" className="btn btn-clay chat-send-btn" disabled={!draft.trim() || socket.connection !== 'online' || !activeTarget}><Send size={17} />Send</button>
           </form>
           <p className="chat-hint">Press Enter to send. Use Shift + Enter for a new line.</p>
-
           <div className="remote-audio" aria-hidden="true">
-            {peers.map((peer) =>
-              peer.stream ? (
-                <audio
-                  key={peer.userId}
-                  autoPlay
-                  playsInline
-                  muted={deafened}
-                  ref={(element) => {
-                    if (element && element.srcObject !== peer.stream) {
-                      element.srcObject = peer.stream;
-                    }
-                  }}
-                />
-              ) : null,
-            )}
+            {socket.peers.map((peer) => peer.stream ? (
+              <audio key={peer.userId} autoPlay playsInline muted={socket.deafened} ref={(element) => { if (element && element.srcObject !== peer.stream) element.srcObject = peer.stream; }} />
+            ) : null)}
           </div>
         </section>
       </div>
