@@ -1,7 +1,7 @@
 {
   "name": "wthme",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,web -c green,cyan \"node --watch server/index.js\" \"vite --host 127.0.0.1\"",
@@ -116,7 +116,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Wthme"
+      "shortcutName": "Wthme",
+      "artifactName": "Wthme-${version}-win-${arch}-setup.${ext}"
     },
     "mac": {
       "icon": "desktop/assets/icon.png",
@@ -159,6 +160,9 @@
         }
       ],
       "syncDesktopName": true
+    },
+    "portable": {
+      "artifactName": "Wthme-${version}-win-${arch}-portable.${ext}"
     }
   },
   "desktopName": "wthme.desktop"

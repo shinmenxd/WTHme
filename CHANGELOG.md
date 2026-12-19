@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 — 2026-12-19
+
+- Give the Windows installer and portable app separate filenames so both are
+  included in desktop releases.
+
 ## 1.1.0 — 2026-12-19
 
 - Private and public study rooms with membership, roles and invite links.
