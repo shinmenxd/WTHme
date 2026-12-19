@@ -1,38 +1,114 @@
+<div align="center">
+
 # Wthme — focus together
 
-Wthme is a shared Pomodoro study site for students and friends. Focus together,
-join study rooms, chat and call, and keep a log of what you learn.
+**A shared Pomodoro study app for students and friends: focus together, join study rooms, chat and call, and keep a log of what you learn.**
+
+[![CI](https://github.com/shinmenxd/wthme/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shinmenxd/wthme/actions/workflows/ci.yml)
+![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-339933?logo=nodedotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)
+![SQLite](https://img.shields.io/badge/Database-node%3Asqlite-003b57?logo=sqlite&logoColor=white)
+![WebRTC](https://img.shields.io/badge/Voice-WebRTC-333333?logo=webrtc&logoColor=white)
+
+</div>
+
+![Wthme Focus page: a running focus timer, a task list with tracked time, rooms and a 7-day focus chart](docs/screenshots/focus-light.png)
+
+## Why Wthme
+
+Studying alone is easy to start and hard to keep going. Wthme puts a Pomodoro
+timer next to the people you study with. Study rooms show what each person is
+working on right now, group and private chats keep the group close, and voice
+calls make it feel like the same table. A learning log records what you
+actually learned, and a public profile turns it into a clean summary you can
+share or use in a CV.
+
+The app is one small Node.js server with a SQLite file. It runs locally in a
+minute, or on any host with a persistent disk.
+
+> All screenshots show demo data from a local test server.
 
 ## Features
 
-- **Focus timer:** focus rounds (default 25 min), short breaks, and long breaks.
-  Change all three times on the Focus page, or use one of 3 presets (Classic
-  25/5/15, Deep 50/10/20, Quick 15/3/10). Start, pause, resume, reset, skip, and
-  **Finish & log** (saves the exact elapsed seconds, minimum 1 minute).
-- **Tasks:** add, rename, mark done, and delete tasks. Focus rounds (finished or
-  ended early) add their time to the selected task.
-- **Rooms:** study rooms with live presence. Members see who is focusing, what
-  task they are on, and who is in the call. Joining mid-way shows the current state.
-- **Chat and calls:** group chat, private chat, group voice calls, and private
-  voice calls (WebRTC). Mute, deafen, speaking indicators, reconnect handling,
-  duplicate-tab protection, and server-side call authorization.
-- **Compare:** leaderboard for focus time and completed tasks (today, this week,
-  all time). Focus time is timer-logged; tasks are self-marked. Users can hide
-  themselves from the board in their profile.
-- **Learning log:** log time on tools, websites, courses, books, games, or other
-  things, and write what you learned. Edit the type, name, and topic at any time.
-  **Recorded time and day cannot be changed after creation** (enforced in the UI,
-  the API, and a database trigger). Delete and recreate an entry to fix a time.
-  Bar graphs by day, tool/website, and topic. Entries show an **Auto** tag when a
-  tracker added them. You can delete one auto entry or all auto entries.
-- **Public stats and CV:** one public link shows only numbers: focus numbers,
-  learning totals split into auto-tracked and self-logged time, top tools,
-  topics, and recent learning entries. It never shows chats, tasks, email,
-  passwords, or tokens. Turn the link off or make a new one at any time. Copy
-  or download a CV summary (auto vs self-logged time is stated).
-- **Light and dark mode:** one click in the header; saved in the browser.
-- **Automatic tracking:** Windows PC tracker and Chrome/Edge browser helper.
-  They add time to your log with your personal tracker token.
+### Focus timer and tasks
+
+- Focus rounds (25 min by default), short breaks, and long breaks. Use a preset
+  (Classic 25/5/15, Deep 50/10/20, Quick 15/3/10) or set your own three times.
+- Start, pause, resume, reset, skip, and **Finish & log**. Finish & log saves
+  the exact elapsed seconds (minimum 1 minute).
+- Tasks: add, rename, mark done, delete. Timer time goes to the selected task.
+  Finished rounds and early-finished rounds both add time to the task.
+
+### Study rooms with live presence
+
+Rooms are shared study sessions. Every member sees who is in the room, which
+task each person is focusing on, and the time left on their timer. Someone who
+joins later sees the current state right away. Copy the invite link to bring a
+friend in.
+
+![Room page: two members focusing with 24:56 and 24:54 left, and a voice call panel](docs/screenshots/room.png)
+
+### Chat and voice calls
+
+- Group chat for everyone and private chat with any person.
+- Group voice calls and private voice calls over WebRTC.
+- Mute, deafen, speaking indicators, reconnect handling, one tab per account,
+  and server-side call authorization.
+
+![Chat page: group conversation with Maya, with the online person list on the left](docs/screenshots/chat.png)
+
+### Compare board
+
+A leaderboard by focus time and completed tasks for today, this week, and all
+time. Focus time comes from the timer; completed tasks are marked by hand.
+Anyone can hide themselves from the board in their profile.
+
+![Compare page: study leaderboard of five friends with focus-time bars](docs/screenshots/compare.png)
+
+### Learning log
+
+- Log time on tools, websites, courses, books, games, or other things, with a
+  short note on what you learned. Edit the type, name, and topic at any time.
+- **Recorded time and day cannot be changed after creation.** This is enforced
+  in the UI, the API, and a database trigger. To fix a wrong time, delete the
+  entry and add it again.
+- Charts by day, by tool or site, and by topic.
+- Entries added by a tracker get an **Auto** tag. Delete one auto entry or all
+  auto entries, and keep your self-logged entries.
+
+![Learning page: summary cards, add form, charts by day, tool and topic, auto vs self-logged time, and recent entries with Auto tags](docs/screenshots/learning-full.png)
+
+### Public stats and CV
+
+One public link per user shows numbers only: focus totals, learning time
+split into auto-tracked and self-logged, top tools, topics, and recent
+learning entries. It never shows chats, tasks, email, passwords, or tokens.
+Turn the link off or make a new one at any time. You can copy or download a CV
+summary, and it states how much time was auto-tracked.
+
+![Public learning profile page: learning time, focus time, rounds, tools and topics](docs/screenshots/public-share.png)
+
+### Light and dark mode
+
+One click in the header, saved in the browser.
+
+![Focus page in dark mode](docs/screenshots/focus-dark.png)
+
+### Automatic tracking
+
+- **Windows PC tracker** (`pc-tracker/`): adds time for the active app. A game
+  map keeps titles clear (GTA 5 becomes `GTA 5 — Gaming`). It pauses after 2
+  minutes idle, handles app switching and sleep/wake, works offline with a
+  retry queue, uses stable IDs, and drops duplicate reports. Window titles are
+  not collected unless `-CollectTitles` is on. Apps in `exclude.txt` are never
+  tracked, and `pause.flag` pauses tracking.
+- **Browser extension** (`tracker-extension/`, Chrome / Edge): logs domains
+  only by default, with optional page titles. It stops when the window is
+  unfocused or the machine is idle, queues when offline, and deduplicates.
+  Extension time has priority over PC-tracker browser time.
+- Both helpers use a personal tracker token that is **shown once**. The server
+  stores only its SHA-256 hash. Make a new token or turn it off at any time.
+  The token can only add tracker time; it cannot read account data.
 
 ## Architecture
 
@@ -178,6 +254,8 @@ npm run test:e2e   # Playwright end-to-end (run `npm run build` first)
   Chromium via `PW_CHANNEL=chromium`).
 
 The Playwright config starts its own server on port 8791 with a temp database.
+CI runs lint, type check, all tests, the build, and the E2E suite on every push
+to `main` and on every pull request.
 
 ## Manual smoke-test checklist
 
@@ -221,6 +299,7 @@ The Playwright config starts its own server on port 8791 with a temp database.
 - `tests/` — automated tests; `tests/e2e/` — Playwright tests.
 - `scripts/backup-db.mjs` — SQLite backup.
 - `pc-tracker/`, `tracker-extension/` — time tracking helpers.
+- `docs/screenshots/` — screenshots used in this README.
 - `mockups/` — standalone HTML UI mockups.
 - `.github/workflows/ci.yml` — CI: install, lint, typecheck, tests, build, E2E.
 - `Dockerfile`, `render.yaml`, `.env.example` — deployment files.
