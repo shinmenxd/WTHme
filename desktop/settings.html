@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Wthme server settings</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+      body { margin: 0; padding: 28px; background: #f3ead9; color: #2c3123; }
+      h1 { margin: 0 0 8px; font-size: 1.45rem; }
+      p { line-height: 1.5; color: #575845; }
+      label { display: block; margin: 18px 0 8px; font-weight: 650; }
+      select, input { box-sizing: border-box; width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid #b9a882; border-radius: 10px; background: #fffaf0; color: inherit; font: inherit; }
+      button { margin-top: 22px; width: 100%; min-height: 44px; border: 0; border-radius: 11px; background: #3b4629; color: #fff7ea; font: inherit; font-weight: 700; cursor: pointer; }
+      #error { min-height: 1.4em; color: #9a3b2a; }
+      .note { padding: 12px 14px; border-radius: 12px; background: #fffaf0; }
+    </style>
+  </head>
+  <body>
+    <h1>Where should Wthme run?</h1>
+    <p>Local mode runs the whole app on this computer. Hosted mode connects this desktop window to a shared Wthme server, which is better for friends in different places.</p>
+
+    <label for="mode">Mode</label>
+    <select id="mode">
+      <option value="local">On this computer</option>
+      <option value="hosted">Shared hosted server</option>
+    </select>
+
+    <label for="serverUrl">Hosted Wthme address</label>
+    <input id="serverUrl" type="url" placeholder="https://wthme.example.com" autocomplete="off" />
+
+    <p class="note">Local data stays in this app's user data folder. Changing mode does not delete it.</p>
+    <p id="error" role="alert"></p>
+    <button id="save" type="button">Save and open Wthme</button>
+
+    <script src="settings.js"></script>
+  </body>
+</html>

@@ -1,0 +1,312 @@
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, shell } = require('electron');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+
+let mainWindow = null;
+let settingsWindow = null;
+let serverProcess = null;
+let currentUrl = '';
+
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'desktop-settings.json');
+}
+
+function readSettings() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    if (parsed && (parsed.mode === 'local' || parsed.mode === 'hosted')) {
+      return {
+        mode: parsed.mode,
+        serverUrl: typeof parsed.serverUrl === 'string' ? parsed.serverUrl : '',
+      };
+    }
+  } catch {
+    // First run: local mode is the default.
+  }
+  return { mode: 'local', serverUrl: '' };
+}
+
+function writeSettings(settings) {
+  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+  fs.writeFileSync(settingsPath(), `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+}
+
+function cleanHostedUrl(value) {
+  const url = new URL(String(value || '').trim());
+  const isLocal = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal)) {
+    throw new Error('Use an https:// Wthme address, or http:// only for localhost.');
+  }
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  url.search = '';
+  url.hash = '';
+  return url.toString().replace(/\/$/, '');
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => resolve(address.port));
+    });
+  });
+}
+
+function waitForHealth(url, timeoutMs = 30000) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const request = http.get(`${url}/api/health`, (response) => {
+        response.resume();
+        if (response.statusCode === 200) {
+          resolve();
+          return;
+        }
+        retry();
+      });
+      request.once('error', retry);
+      request.setTimeout(1500, () => request.destroy());
+    };
+    const retry = () => {
+      if (serverProcess && serverProcess.exitCode !== null) {
+        reject(new Error('The local Wthme server stopped before it was ready.'));
+        return;
+      }
+      if (Date.now() - started > timeoutMs) {
+        reject(new Error('The local Wthme server did not start in time.'));
+        return;
+      }
+      setTimeout(check, 250);
+    };
+    check();
+  });
+}
+
+async function startLocalServer() {
+  if (serverProcess && serverProcess.exitCode === null) return currentUrl;
+
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const dataDir = path.join(app.getPath('userData'), 'data');
+  const logDir = path.join(app.getPath('userData'), 'logs');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(logDir, { recursive: true });
+  const logStream = fs.createWriteStream(path.join(logDir, 'server.log'), { flags: 'a' });
+
+  const appPath = app.getAppPath();
+  serverProcess = spawn(process.execPath, [path.join(appPath, 'server', 'index.js')], {
+    cwd: app.isPackaged ? process.resourcesPath : appPath,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      WTHME_PORT: String(port),
+      DATA_DIR: dataDir,
+      APP_URL: url,
+      COOKIE_SECURE: '0',
+      TRUST_PROXY: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  serverProcess.stdout.pipe(logStream);
+  serverProcess.stderr.pipe(logStream);
+  serverProcess.once('error', (error) => {
+    logStream.write(`Could not start local server: ${error.message}\n`);
+  });
+  serverProcess.once('exit', (code) => {
+    logStream.end();
+    if (code && mainWindow && !mainWindow.isDestroyed()) {
+      dialog.showErrorBox(
+        'Wthme server stopped',
+        `The local server stopped with code ${code}. Logs are in ${path.join(logDir, 'server.log')}`,
+      );
+    }
+    serverProcess = null;
+  });
+
+  await waitForHealth(url);
+  currentUrl = url;
+  return url;
+}
+
+function stopLocalServer() {
+  if (serverProcess && serverProcess.exitCode === null) {
+    serverProcess.kill();
+  }
+  serverProcess = null;
+}
+
+async function targetUrl() {
+  const settings = readSettings();
+  if (settings.mode === 'hosted' && settings.serverUrl) {
+    stopLocalServer();
+    currentUrl = cleanHostedUrl(settings.serverUrl);
+    return currentUrl;
+  }
+  return startLocalServer();
+}
+
+function isAllowedNavigation(url) {
+  try {
+    return new URL(url).origin === new URL(currentUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 900,
+    minHeight: 620,
+    title: 'Wthme',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    backgroundColor: '#f3ead9',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedNavigation(url)) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    }
+  });
+  mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => {
+    const url = webContents.getURL();
+    callback(permission === 'media' && isAllowedNavigation(url));
+  });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+  return mainWindow;
+}
+
+function openSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.focus();
+    return;
+  }
+  settingsWindow = new BrowserWindow({
+    width: 520,
+    height: 470,
+    parent: mainWindow || undefined,
+    modal: Boolean(mainWindow),
+    resizable: false,
+    title: 'Wthme server settings',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  settingsWindow.removeMenu();
+  void settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
+  settingsWindow.on('closed', () => {
+    settingsWindow = null;
+  });
+}
+
+function trackersFolder() {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'trackers');
+  return path.resolve(__dirname, '..');
+}
+
+function buildMenu() {
+  const template = [
+    ...(process.platform === 'darwin'
+      ? [{ role: 'appMenu' }]
+      : []),
+    {
+      label: 'Wthme',
+      submenu: [
+        { label: 'Server settings…', click: openSettings },
+        {
+          label: 'Copy Wthme address',
+          click: () => {
+            if (currentUrl) clipboard.writeText(currentUrl);
+          },
+        },
+        {
+          label: 'Open data folder',
+          click: () => void shell.openPath(path.join(app.getPath('userData'), 'data')),
+        },
+        {
+          label: 'Open tracker helpers',
+          click: () => void shell.openPath(trackersFolder()),
+        },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function loadApp() {
+  const url = await targetUrl();
+  if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+  await mainWindow.loadURL(url);
+  mainWindow.show();
+}
+
+ipcMain.handle('desktop:get-settings', () => readSettings());
+ipcMain.handle('desktop:save-settings', async (_event, input) => {
+  const mode = input && input.mode === 'hosted' ? 'hosted' : 'local';
+  const serverUrl = mode === 'hosted' ? cleanHostedUrl(input.serverUrl) : String(input?.serverUrl || '').trim();
+  writeSettings({ mode, serverUrl });
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
+  await loadApp();
+  return { ok: true };
+});
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    buildMenu();
+    try {
+      await loadApp();
+    } catch (error) {
+      dialog.showErrorBox('Could not start Wthme', error instanceof Error ? error.message : String(error));
+      openSettings();
+    }
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) void loadApp();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+  app.on('before-quit', stopLocalServer);
+}

@@ -14,6 +14,7 @@ export default tseslint.config(
       'playwright-report/**',
       'pc-tracker/**',
       'tracker-extension/**',
+      'release/**',
     ],
   },
   js.configs.recommended,
@@ -44,6 +45,17 @@ export default tseslint.config(
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
     },
+  },
+  {
+    files: ['desktop/**/*.cjs'],
+    languageOptions: { globals: globals.node, sourceType: 'commonjs' },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+    },
+  },
+  {
+    files: ['desktop/settings.js'],
+    languageOptions: { globals: globals.browser },
   },
   {
     files: ['tests/**/*.{js,mjs,ts}', 'scripts/**/*.mjs', 'playwright.config.ts', 'vite.config.ts'],
