@@ -35,6 +35,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
   const [avatar, setAvatar] = useState<string | null>(user?.avatar ?? null);
+  const [hideFromCompare, setHideFromCompare] = useState(Boolean(user?.hideFromCompare));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -81,7 +82,12 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
 
     setSaving(true);
     try {
-      await updateProfile({ username: cleanUsername, displayName: cleanName, avatar });
+      await updateProfile({
+        username: cleanUsername,
+        displayName: cleanName,
+        avatar,
+        hideFromCompare,
+      });
       notify('Profile updated.', 'success');
       onClose();
     } catch (caught) {
@@ -197,6 +203,19 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
             />
             <span className="field-hint">3–20 characters. Use this username the next time you sign in.</span>
           </div>
+
+          <label className="profile-check">
+            <input
+              type="checkbox"
+              checked={hideFromCompare}
+              onChange={(event) => setHideFromCompare(event.target.checked)}
+              disabled={saving}
+            />
+            <span>
+              <strong>Hide me from Compare</strong>
+              <small>Your focus time and tasks stay off the Compare board for other people.</small>
+            </span>
+          </label>
 
           {error && (
             <p className="form-error" role="alert">

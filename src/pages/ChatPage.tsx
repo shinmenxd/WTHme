@@ -9,6 +9,8 @@ import {
   PhoneOff,
   Send,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -32,6 +34,8 @@ export function ChatPage() {
     activeCall,
     voiceOn,
     muted,
+    deafened,
+    speaking,
     voiceBusy,
     voiceError,
     peers,
@@ -39,6 +43,7 @@ export function ChatPage() {
     startDirectCall,
     stopVoice,
     toggleMute,
+    toggleDeafen,
     sendChat,
     subscribeChat,
   } = useSocket();
@@ -260,7 +265,15 @@ export function ChatPage() {
                       <span className="chat-person-info">
                         <span className="chat-person-name">{person.displayName}</span>
                         <span className="chat-person-status">
-                          {person.online ? 'Online' : 'Offline'}
+                          {person.online
+                            ? person.status?.kind === 'focus'
+                              ? person.status.taskTitle
+                                ? `Focusing: ${person.status.taskTitle}`
+                                : 'Focusing now'
+                              : person.status?.kind === 'break'
+                                ? 'On a break'
+                                : 'Online'
+                            : 'Offline'}
                         </span>
                       </span>
                       {unreadCount > 0 && <span className="unread-badge">{unreadCount}</span>}
@@ -319,10 +332,24 @@ export function ChatPage() {
                   <span className="call-live">
                     <span className="live-dot" aria-hidden="true" />
                     {groupCallStatus}
+                    {speaking && <span className="speaking-pill">Speaking</span>}
                   </span>
                   <button type="button" className="btn btn-soft btn-small" onClick={toggleMute}>
-                    {muted ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
-                    {muted ? 'Unmute' : 'Mute'}
+                    {muted || deafened ? (
+                      <MicOff size={16} aria-hidden="true" />
+                    ) : (
+                      <Mic size={16} aria-hidden="true" />
+                    )}
+                    {muted || deafened ? 'Unmute' : 'Mute'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-small"
+                    onClick={toggleDeafen}
+                    aria-pressed={deafened}
+                  >
+                    {deafened ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
+                    {deafened ? 'Undeafen' : 'Deafen'}
                   </button>
                   <button type="button" className="btn btn-leave-light btn-small" onClick={stopVoice}>
                     <PhoneOff size={16} aria-hidden="true" />
@@ -350,10 +377,29 @@ export function ChatPage() {
                   <span className="call-live">
                     <span className="live-dot" aria-hidden="true" />
                     {dmCallStatus}
+                    {speaking && <span className="speaking-pill">Speaking</span>}
+                    {dmPeer?.speaking && (
+                      <span className="speaking-pill is-other">
+                        {activeTarget?.displayName.split(' ')[0]} is speaking
+                      </span>
+                    )}
                   </span>
                   <button type="button" className="btn btn-soft btn-small" onClick={toggleMute}>
-                    {muted ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
-                    {muted ? 'Unmute' : 'Mute'}
+                    {muted || deafened ? (
+                      <MicOff size={16} aria-hidden="true" />
+                    ) : (
+                      <Mic size={16} aria-hidden="true" />
+                    )}
+                    {muted || deafened ? 'Unmute' : 'Mute'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-small"
+                    onClick={toggleDeafen}
+                    aria-pressed={deafened}
+                  >
+                    {deafened ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
+                    {deafened ? 'Undeafen' : 'Deafen'}
                   </button>
                   <button type="button" className="btn btn-leave-light btn-small" onClick={stopVoice}>
                     <PhoneOff size={16} aria-hidden="true" />
@@ -395,6 +441,10 @@ export function ChatPage() {
                   ? groupCall.members.map((member) => member.displayName).join(', ')
                   : `${groupCall.count} ${plural(groupCall.count, 'person', 'people')}`}{' '}
                 {groupCall.count === 1 ? 'is' : 'are'} in the group call.
+                {peers
+                  .filter((peer) => peer.speaking)
+                  .map((peer) => ` · ${peer.displayName} is speaking`)
+                  .join('')}
               </span>
               <button
                 type="button"
@@ -494,6 +544,7 @@ export function ChatPage() {
                   key={peer.userId}
                   autoPlay
                   playsInline
+                  muted={deafened}
                   ref={(element) => {
                     if (element && element.srcObject !== peer.stream) {
                       element.srcObject = peer.stream;

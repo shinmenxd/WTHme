@@ -1,34 +1,96 @@
 # Wthme PC tracker
 
-This small Windows helper notes which app or browser tab is in front of you.
-It adds that time to your Wthme Learning log.
+This small Windows helper notes which app, game, or browser window is in front
+of you. It adds that time to your Wthme Learning log.
 
-It reads only the title of the active window. It does not read files, keys,
-or page content. It does not record the screen.
+## Privacy
+
+- It sends only the mapped app/game name (for example `GTA 5`, `VS Code`,
+  `Google Chrome`) and a category. Games are classified as **game** (shown as
+  "Gaming" in Wthme): active time on GTA 5 becomes `GTA 5 — Gaming — 5h`.
+- Window titles are **not** collected by default. To include titles as topics,
+  start with `-CollectTitles` or add `"collectTitles": true` to `config.json`.
+- It never reads files, keystrokes, passwords, screenshots, page content,
+  camera, or microphone.
+- Wthme pages, the Start menu, and the lock screen are skipped.
+- Time stops after 2 minutes without keyboard or mouse use (idle pause).
+- Sleep/hibernate gaps are never counted; after wake the gap is ignored.
 
 ## Start it
 
 1. Open Wthme and go to **Learning**.
 2. Turn on your public link or click **Get my tracker token**.
-3. Click **Copy token**.
+3. Click **Copy token**. The token is shown once; the server keeps only a hash.
 4. Double-click `start-tracker.cmd` in this folder.
 5. Paste the token when it asks. Press Enter.
 6. Keep the window open while you study. Close it or press Ctrl+C to stop.
 
-The tracker saves the server address and token in `pc-tracker/config.json`.
-That file is ignored by git.
+The tracker saves the server address and token in `pc-tracker/config.json`
+(ignored by git). For a deployed site, enter the site address (for example
+`https://wthme.example.com`) when asked, or set `"serverUrl"` in `config.json`.
 
-## What it sees
+## Pause and private apps
 
-- The app in front of you (for example VS Code, Word, File Explorer).
-- The browser tab in front of you (Chrome, Edge, Firefox, Brave, Opera).
-- Time is paused after 2 minutes without keyboard or mouse input.
-- Wthme itself is skipped.
+- **Pause tracking:** create a file named `pause.flag` in this folder (or pass
+  `-PauseFile <path>`). Delete it to resume. Anything you do while paused is not
+  recorded.
+- **Exclude private apps:** list process names (one per line) in `exclude.txt`
+  in this folder, for example:
+  ```
+  # private apps
+  discord
+  whatsapp
+  ```
+  Or pass `-ExcludedApps "discord,whatsapp"`, or add `"excludeApps": ["discord"]`
+  to `config.json`. Excluded apps are never recorded.
+- Other flags: `-FlushSeconds 30`, `-PollSeconds 2`, `-IdleSeconds 120`,
+  `-RunSeconds 0`, `-NoPrompt`.
 
-It cannot see background apps or hidden tabs. Only the active window counts.
+## Offline queue and duplicates
 
-## Delete time
+- If Wthme cannot be reached, unsent time is saved in `queue.json` and retried
+  every flush.
+- Every entry has a stable idempotency key (`id`). Retries reuse the same id,
+  so the server never saves the same session twice.
+- Browser-extension website time has priority. If you use the PC tracker and
+  the browser helper together, overlapping PC-tracker browser time is trimmed
+  by the server.
+- Sessions are accepted only from the last 24 hours, capped at 6 hours each.
 
-Open **Learning** on Wthme. Each auto entry has a delete button.
-Use **Remove all auto entries** to clear every auto-tracked entry at once.
-You can also edit any entry.
+## Classification
+
+- **Apps/tools:** VS Code, Word, Excel, browsers, Notepad, Figma, Blender,
+  IntelliJ, PyCharm, and more. Unknown apps use their process name.
+- **Games (`game` kind):** GTA 5 (`GTA5.exe`, `PlayGTAV.exe`), Minecraft,
+  Counter-Strike 2, Valorant, Fortnite, Elden Ring, Dota 2, League of Legends,
+  Overwatch, The Witcher 3, Cyberpunk 2077, Stardew Valley, Roblox, Rocket
+  League, FIFA/EA FC, Forza Horizon 5, Skyrim, Skyrim/FromSoftware titles,
+  Genshin Impact, and others. Edit `$GameMap` in `tracker.ps1` to add more.
+- **Browsers:** with titles off, Chrome time is logged as `Google Chrome`
+  (Browsing) and overlapping website time from the extension wins. With
+  `-CollectTitles`, the page title becomes the topic and the kind is `website`.
+
+## Delete or fix time
+
+Open **Learning** on Wthme. Each auto entry has a delete button. Use **Remove
+all auto entries** to clear every auto-tracked entry at once. You can edit an
+entry's type, name, and topic, but recorded time and day cannot be changed;
+delete the entry and add it again to fix a time.
+
+## Package for other Windows PCs
+
+Copy or zip this `pc-tracker` folder. `start-tracker.cmd` runs `tracker.ps1`
+via PowerShell. No installer is needed (Windows PowerShell 5.1 is built into
+Windows 10/11).
+
+## Test without Windows APIs
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File pc-tracker/tracker.ps1 `
+  -SimulateFile events.json -DryRun -ConfigPath no-config.json
+```
+
+`events.json` is a JSON array such as
+`[{ "at": 0, "process": "GTA5" }, { "at": 2, "process": "GTA5" }]`.
+The output is JSON with the entries that would be sent. `npm test` runs these
+simulations (skipped on non-Windows systems).

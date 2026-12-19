@@ -28,6 +28,7 @@ const KIND_LABEL: Record<ActivityKind, string> = {
   website: 'Website',
   course: 'Course',
   book: 'Book',
+  game: 'Gaming',
   other: 'Other',
 };
 
@@ -196,6 +197,15 @@ export function PublicSharePage() {
           </div>
         </section>
 
+        {hasLearning && (
+          <p className="chart-note share-source-note">
+            Auto-tracked learning time comes from the PC tracker or browser helper:{' '}
+            {formatDuration(learning.autoSeconds)}. Self-logged time is typed in by hand:{' '}
+            {formatDuration(learning.manualSeconds)}. Auto-tracked time is not independently
+            verified.
+          </p>
+        )}
+
         {!hasLearning && !hasFocus ? (
           <section className="card glass-card share-empty">
             <span className="empty-icon" aria-hidden="true">
@@ -278,6 +288,10 @@ export function PublicSharePage() {
                 {plural(learning.toolsCount, 'tool or website', 'tools and websites')} ·{' '}
                 {learning.entries} {plural(learning.entries, 'entry', 'entries')}
               </p>
+              <p className="chart-note learn-source-split">
+                Auto-tracked {formatDuration(learning.autoSeconds)} · Self-logged{' '}
+                {formatDuration(learning.manualSeconds)}
+              </p>
             </section>
 
             <section className="card glass-card share-card" aria-labelledby="share-topics-heading">
@@ -359,6 +373,9 @@ export function PublicSharePage() {
                         <div className="learn-entry-title">
                           <strong>{entry.name}</strong>
                           <span className="learn-kind-tag">{KIND_LABEL[entry.kind]}</span>
+                          {entry.source === 'tracker' && (
+                            <span className="learn-kind-tag is-auto">Auto</span>
+                          )}
                         </div>
                         <p className="learn-entry-topic">{entry.topic}</p>
                         <span className="learn-entry-meta">

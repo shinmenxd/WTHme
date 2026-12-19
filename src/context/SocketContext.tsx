@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
+import { api } from '../api';
 import { useAuth } from './AuthContext';
 import type {
   ActiveCall,
@@ -35,6 +36,8 @@ type SocketContextValue = {
   activeCall: ActiveCall | null;
   voiceOn: boolean;
   muted: boolean;
+  deafened: boolean;
+  speaking: boolean;
   voiceBusy: boolean;
   voiceError: string | null;
   peers: PeerInfo[];
@@ -43,6 +46,7 @@ type SocketContextValue = {
   startVoice: () => Promise<void>;
   stopVoice: () => void;
   toggleMute: () => void;
+  toggleDeafen: () => void;
   setStatus: (status: MemberStatus) => void;
   startGroupVoice: () => Promise<void>;
   startDirectCall: (target: ChatUser) => Promise<void>;
@@ -86,6 +90,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [voiceOn, setVoiceOn] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [peers, setPeers] = useState<PeerInfo[]>([]);
@@ -99,6 +105,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const voiceOnRef = useRef(false);
   const voiceBusyRef = useRef(false);
   const mutedRef = useRef(false);
+  const deafenedRef = useRef(false);
+  const speakingRef = useRef(false);
+  const speakingCleanupRef = useRef<(() => void) | null>(null);
+  const iceServersRef = useRef<RTCIceServer[]>(ICE_SERVERS);
   const activeCallRef = useRef<ActiveCall | null>(null);
   const incomingCallRef = useRef<IncomingCall | null>(null);
   const ringTimerRef = useRef<number | null>(null);
@@ -119,6 +129,86 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       return true;
     }
     return false;
+  }, []);
+
+  // Ice servers (STUN/TURN) come from the server so production can add TURN.
+  useEffect(() => {
+    if (userId == null) return;
+    let cancelled = false;
+    api
+      .voiceConfig()
+      .then((result) => {
+        if (cancelled) return;
+        if (Array.isArray(result.iceServers) && result.iceServers.length > 0) {
+          iceServersRef.current = result.iceServers;
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const publishSpeaking = useCallback(
+    (active: boolean) => {
+      if (speakingRef.current === active) return;
+      speakingRef.current = active;
+      setSpeaking(active);
+      send({ type: 'voice.speaking', speaking: active });
+    },
+    [send],
+  );
+
+  const stopSpeakingDetection = useCallback(() => {
+    const cleanup = speakingCleanupRef.current;
+    speakingCleanupRef.current = null;
+    if (cleanup) cleanup();
+    speakingRef.current = false;
+    setSpeaking(false);
+  }, []);
+
+  const startSpeakingDetection = useCallback(
+    (stream: MediaStream) => {
+      stopSpeakingDetection();
+      const AudioCtx =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        const context = new AudioCtx();
+        const source = context.createMediaStreamSource(stream);
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.6;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const interval = window.setInterval(() => {
+          if (!localStreamRef.current) return;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let index = 0; index < data.length; index += 1) sum += data[index];
+          const average = sum / data.length;
+          const active = !(mutedRef.current || deafenedRef.current) && average > 12;
+          publishSpeaking(active);
+        }, 200);
+        speakingCleanupRef.current = () => {
+          window.clearInterval(interval);
+          void context.close().catch(() => undefined);
+        };
+      } catch {
+        // Speaking detection is an extra; calls still work when it is blocked.
+      }
+    },
+    [publishSpeaking, stopSpeakingDetection],
+  );
+
+  const applyTrackState = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const enabled = !(mutedRef.current || deafenedRef.current);
+    stream.getAudioTracks().forEach((track) => {
+      track.enabled = enabled;
+    });
   }, []);
 
   const clearRingTimer = useCallback(() => {
@@ -168,7 +258,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       const stream = localStreamRef.current;
       if (!stream) return null;
 
-      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
       peerConnsRef.current.set(peer.userId, pc);
       setPeers((previous) =>
         previous.some((item) => item.userId === peer.userId)
@@ -182,6 +272,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
                 avatar: peer.avatar ?? null,
                 stream: null,
                 state: pc!.connectionState,
+                speaking: false,
               },
             ],
       );
@@ -239,12 +330,15 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     setVoiceBusy(false);
     setMuted(false);
     mutedRef.current = false;
+    setDeafened(false);
+    deafenedRef.current = false;
+    stopSpeakingDetection();
     send({ type: 'voice.leave' });
     cleanupAllPeers();
     const stream = localStreamRef.current;
     localStreamRef.current = null;
     if (stream) stream.getTracks().forEach((track) => track.stop());
-  }, [cleanupAllPeers, clearRingTimer, send]);
+  }, [cleanupAllPeers, clearRingTimer, send, stopSpeakingDetection]);
 
   const startRingTimer = useCallback(
     (target: ChatUser) => {
@@ -279,10 +373,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         voiceOnRef.current = true;
         mutedRef.current = false;
         setMuted(false);
+        deafenedRef.current = false;
+        setDeafened(false);
         activeCallRef.current = info;
         setActiveCall(info);
         setVoiceOn(true);
         send({ type: 'voice.join', ...payload });
+        startSpeakingDetection(stream);
       } catch (error) {
         const name = error instanceof DOMException ? error.name : '';
         if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -299,7 +396,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setVoiceBusy(false);
       }
     },
-    [send, stopVoice],
+    [send, startSpeakingDetection, stopVoice],
   );
 
   const startVoice = useCallback(async () => {
@@ -345,11 +442,21 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     if (!stream) return;
     const nextMuted = !mutedRef.current;
     mutedRef.current = nextMuted;
-    stream.getAudioTracks().forEach((track) => {
-      track.enabled = !nextMuted;
-    });
+    applyTrackState();
     setMuted(nextMuted);
-  }, []);
+    if (nextMuted) publishSpeaking(false);
+  }, [applyTrackState, publishSpeaking]);
+
+  // Deafen turns off your mic and silences everyone else in the call.
+  const toggleDeafen = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const nextDeafened = !deafenedRef.current;
+    deafenedRef.current = nextDeafened;
+    applyTrackState();
+    setDeafened(nextDeafened);
+    if (nextDeafened) publishSpeaking(false);
+  }, [applyTrackState, publishSpeaking]);
 
   const handleMessage = useCallback(
     (raw: unknown) => {
@@ -400,7 +507,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           const initialPeers: PeerInfo[] = list
             .map(peerFrom)
             .filter((peer): peer is ChatUser => peer !== null)
-            .map((peer) => ({ ...peer, stream: null, state: 'new' as RTCPeerConnectionState }));
+            .map((peer) => ({
+              ...peer,
+              stream: null,
+              state: 'new' as RTCPeerConnectionState,
+              speaking: false,
+            }));
           setPeers((previous) => {
             const merged = [...initialPeers];
             for (const existing of previous) {
@@ -434,6 +546,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
             setVoiceError(`${call.target.displayName} left the call.`);
             stopVoice();
           }
+          break;
+        }
+
+        case 'voice.speaking': {
+          const peerId = Number(msg.userId);
+          if (!Number.isInteger(peerId)) break;
+          const isSpeaking = Boolean(msg.speaking);
+          setPeers((previous) =>
+            previous.map((item) =>
+              item.userId === peerId ? { ...item, speaking: isSpeaking } : item,
+            ),
+          );
           break;
         }
 
@@ -613,6 +737,11 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           setVoiceOn(false);
           setVoiceBusy(false);
           setActiveCall(null);
+          setMuted(false);
+          mutedRef.current = false;
+          setDeafened(false);
+          deafenedRef.current = false;
+          stopSpeakingDetection();
           const stream = localStreamRef.current;
           localStreamRef.current = null;
           if (stream) stream.getTracks().forEach((track) => track.stop());
@@ -647,11 +776,19 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       const stream = localStreamRef.current;
       localStreamRef.current = null;
       if (stream) stream.getTracks().forEach((track) => track.stop());
+      stopSpeakingDetection();
       voiceOnRef.current = false;
       voiceBusyRef.current = false;
       activeCallRef.current = null;
     };
-  }, [userId, handleMessage, cleanupAllPeers, clearRingTimer, updateIncoming]);
+  }, [
+    userId,
+    handleMessage,
+    cleanupAllPeers,
+    clearRingTimer,
+    updateIncoming,
+    stopSpeakingDetection,
+  ]);
 
   const joinRoom = useCallback(
     (roomId: number) => {
@@ -718,6 +855,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       activeCall,
       voiceOn,
       muted,
+      deafened,
+      speaking,
       voiceBusy,
       voiceError,
       peers,
@@ -726,6 +865,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       startVoice,
       stopVoice,
       toggleMute,
+      toggleDeafen,
       setStatus,
       startGroupVoice,
       startDirectCall,
@@ -745,6 +885,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       activeCall,
       voiceOn,
       muted,
+      deafened,
+      speaking,
       voiceBusy,
       voiceError,
       peers,
@@ -753,6 +895,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       startVoice,
       stopVoice,
       toggleMute,
+      toggleDeafen,
       setStatus,
       startGroupVoice,
       startDirectCall,

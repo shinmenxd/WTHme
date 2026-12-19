@@ -13,6 +13,8 @@ import {
   PhoneOff,
   Play,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
@@ -55,6 +57,8 @@ export function RoomPage() {
     socketError,
     voiceOn,
     muted,
+    deafened,
+    speaking,
     voiceBusy,
     voiceError,
     activeCall,
@@ -62,6 +66,7 @@ export function RoomPage() {
     startVoice,
     stopVoice,
     toggleMute,
+    toggleDeafen,
   } = useSocket();
   const {
     mode,
@@ -227,12 +232,26 @@ export function RoomPage() {
             ) : (
               <>
                 <button type="button" className="btn btn-on-dark" onClick={toggleMute}>
-                  {muted ? (
+                  {muted || deafened ? (
                     <MicOff size={18} aria-hidden="true" />
                   ) : (
                     <Mic size={18} aria-hidden="true" />
                   )}
-                  {muted ? 'Unmute' : 'Mute'}
+                  {muted || deafened ? 'Unmute' : 'Mute'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-on-dark"
+                  onClick={toggleDeafen}
+                  aria-pressed={deafened}
+                  title={deafened ? 'Hear the call again' : 'Turn off your mic and silence the call'}
+                >
+                  {deafened ? (
+                    <Volume2 size={18} aria-hidden="true" />
+                  ) : (
+                    <VolumeX size={18} aria-hidden="true" />
+                  )}
+                  {deafened ? 'Undeafen' : 'Deafen'}
                 </button>
                 <button type="button" className="btn btn-leave-call" onClick={stopVoice}>
                   <PhoneOff size={18} aria-hidden="true" />
@@ -246,13 +265,14 @@ export function RoomPage() {
             {members.map((member) => {
               const isSelf = member.userId === user.id;
               const inCall = isSelf ? roomCallOn : member.voice;
+              const memberSpeaking = inCall && (isSelf ? speaking : Boolean(member.speaking));
               const status = memberStatusLabel(member, now, inCall);
               return (
                 <div
                   key={member.userId}
                   className={`member-tile${inCall ? ' in-call' : ''}${
                     status.tone === 'focus' ? ' is-focusing' : ''
-                  }`}
+                  }${memberSpeaking ? ' is-speaking' : ''}`}
                 >
                   {inCall && (
                     <span className="voice-badge" title="In the call" aria-label="In the call">
@@ -267,6 +287,7 @@ export function RoomPage() {
                   />
                   <span className="member-name">{member.displayName}</span>
                   {isSelf && <span className="member-you">You</span>}
+                  {memberSpeaking && <span className="speaking-pill">Speaking</span>}
                   <span className={`member-status status-${status.tone}`}>{status.text}</span>
                 </div>
               );
@@ -287,7 +308,8 @@ export function RoomPage() {
             <Info size={15} aria-hidden="true" />
             <span>
               Voice uses your microphone. Your browser may ask for permission the first time.
-              Everyone in this room can join the same call.
+              Everyone in this room can join the same call. Mute turns off your mic; deafen also
+              silences everyone else for you.
             </span>
           </p>
 
@@ -298,6 +320,7 @@ export function RoomPage() {
                   key={peer.userId}
                   autoPlay
                   playsInline
+                  muted={deafened}
                   ref={(element) => {
                     if (element && element.srcObject !== peer.stream) {
                       element.srcObject = peer.stream;

@@ -16,16 +16,23 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SkipForward,
   Target,
   Timer,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { MODE_LABELS, useStudy } from '../context/PomodoroContext';
 import type { TimerMode } from '../context/PomodoroContext';
+import {
+  TIMER_PRESETS,
+  focusElapsedSeconds,
+  validateDurationInput,
+} from '../lib/timer';
 import {
   firstName,
   formatClock,
@@ -66,9 +73,11 @@ export function FocusPage() {
     switchMode,
     toggleTimer,
     finishFocusEarly,
+    skipTimer,
     resetTimer,
     selectTask,
     addTask,
+    renameTask,
     setTaskDone,
     deleteTask,
   } = useStudy();
@@ -76,6 +85,9 @@ export function FocusPage() {
   const [newTask, setNewTask] = useState('');
   const [taskError, setTaskError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [taskTitleDraft, setTaskTitleDraft] = useState('');
+  const [savingTaskTitle, setSavingTaskTitle] = useState(false);
   const [weekly, setWeekly] = useState<DailyStat[]>([]);
   const [weeklyLoading, setWeeklyLoading] = useState(true);
   const [editingTimer, setEditingTimer] = useState(false);
@@ -114,7 +126,8 @@ export function FocusPage() {
   }).format(new Date());
 
   const progress = Math.max(0, Math.min(1, remaining / totalSeconds));
-  const focusElapsed = mode === 'focus' ? Math.max(0, totalSeconds - remaining) : 0;
+  const focusElapsed =
+    mode === 'focus' ? focusElapsedSeconds(durations.focus, remaining) : 0;
   const weeklyTotal = weekly.reduce((sum, day) => sum + day.seconds, 0);
   const weeklyMax = Math.max(1, ...weekly.map((day) => day.seconds));
   const pausedMidRound = !running && remaining < totalSeconds && remaining > 0;
@@ -170,31 +183,29 @@ export function FocusPage() {
     setEditingTimer(true);
   };
 
-  const applyPreset = (focus: number, short: number, long: number) => {
+  // Presets apply straight away so the next round uses them.
+  const applyPreset = (focus: number, short: number, long: number, label: string) => {
+    const saved = updateDurations({ focus, short, long });
+    if (!saved) {
+      setTimerError('Pause the timer first, then change the times.');
+      return;
+    }
     setFocusMin(String(focus));
     setShortMin(String(short));
     setLongMin(String(long));
     setTimerError(null);
+    setEditingTimer(false);
+    notify(`Preset applied — ${label} minutes.`, 'success');
   };
 
   const handleTimerEditSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const focusValue = Number(focusMin);
-    const shortValue = Number(shortMin);
-    const longValue = Number(longMin);
-    if (!Number.isInteger(focusValue) || focusValue < 1 || focusValue > 180) {
-      setTimerError('Focus time must be a whole number from 1 to 180 minutes.');
+    const checked = validateDurationInput({ focus: focusMin, short: shortMin, long: longMin });
+    if (!checked.ok) {
+      setTimerError(checked.error);
       return;
     }
-    if (!Number.isInteger(shortValue) || shortValue < 1 || shortValue > 60) {
-      setTimerError('Short break must be a whole number from 1 to 60 minutes.');
-      return;
-    }
-    if (!Number.isInteger(longValue) || longValue < 1 || longValue > 90) {
-      setTimerError('Long break must be a whole number from 1 to 90 minutes.');
-      return;
-    }
-    const saved = updateDurations({ focus: focusValue, short: shortValue, long: longValue });
+    const saved = updateDurations(checked.minutes);
     if (!saved) {
       setTimerError('Pause the timer first, then change the times.');
       return;
@@ -202,9 +213,33 @@ export function FocusPage() {
     setTimerError(null);
     setEditingTimer(false);
     notify(
-      `Timer saved: ${focusValue}m focus, ${shortValue}m short break, ${longValue}m long break.`,
+      `Timer saved: ${checked.minutes.focus}m focus, ${checked.minutes.short}m short break, ${checked.minutes.long}m long break.`,
       'success',
     );
+  };
+
+  const startTaskEdit = (taskId: number, title: string) => {
+    setEditingTaskId(taskId);
+    setTaskTitleDraft(title);
+  };
+
+  const handleRenameTask = async (event: FormEvent<HTMLFormElement>, taskId: number) => {
+    event.preventDefault();
+    const title = taskTitleDraft.trim();
+    if (!title) {
+      notify('Please enter a task.', 'error');
+      return;
+    }
+    setSavingTaskTitle(true);
+    try {
+      await renameTask(taskId, title);
+      setEditingTaskId(null);
+      setTaskTitleDraft('');
+    } catch (error) {
+      notify(error instanceof ApiError ? error.message : 'Could not rename that task.', 'error');
+    } finally {
+      setSavingTaskTitle(false);
+    }
   };
 
   const handleAddTask = async (event: FormEvent<HTMLFormElement>) => {
@@ -340,16 +375,18 @@ export function FocusPage() {
                   </div>
                 </div>
                 <div className="timer-edit-presets" aria-label="Timer presets">
-                  <span>Presets</span>
-                  <button type="button" onClick={() => applyPreset(25, 5, 15)} disabled={running}>
-                    Classic 25 / 5 / 15
-                  </button>
-                  <button type="button" onClick={() => applyPreset(50, 10, 20)} disabled={running}>
-                    Deep 50 / 10 / 20
-                  </button>
-                  <button type="button" onClick={() => applyPreset(15, 3, 10)} disabled={running}>
-                    Quick 15 / 3 / 10
-                  </button>
+                  <span>Presets (apply right away)</span>
+                  {TIMER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPreset(preset.focus, preset.short, preset.long, preset.label)}
+                      disabled={running}
+                      title={`Use ${preset.focus}m focus, ${preset.short}m short break, ${preset.long}m long break`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
                 {timerError && (
                   <p className="timer-edit-error" role="alert">
@@ -452,10 +489,19 @@ export function FocusPage() {
                   <RotateCcw size={17} />
                   Reset
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-on-dark"
+                  onClick={skipTimer}
+                  title="Skip to the next phase without logging time"
+                >
+                  <SkipForward size={17} />
+                  Skip
+                </button>
               </div>
               <p className="timer-helper">
-                Finish a block early and log the exact time you focused. Complete the task to see
-                how long it took.
+                Finish a block early and log the exact time you focused. Skip moves to the next
+                phase without logging anything.
               </p>
 
               <p className="timer-cycle-note">
@@ -537,20 +583,76 @@ export function FocusPage() {
                       >
                         {task.done && <Check size={15} strokeWidth={3} />}
                       </button>
-                      <span className="task-text">
-                        <span className="task-title">{task.title}</span>
-                        {trackedLabel && (
-                          <span
-                            className={`task-time${task.done && task.trackedSeconds > 0 ? ' is-done' : ''}`}
+                      {editingTaskId === task.id ? (
+                        <form
+                          className="task-edit-form"
+                          onSubmit={(event) => void handleRenameTask(event, task.id)}
+                        >
+                          <label className="sr-only" htmlFor={`task-edit-${task.id}`}>
+                            Edit task title
+                          </label>
+                          <input
+                            id={`task-edit-${task.id}`}
+                            className="text-input task-edit-input"
+                            type="text"
+                            value={taskTitleDraft}
+                            maxLength={120}
+                            autoFocus
+                            onChange={(event) => setTaskTitleDraft(event.target.value)}
+                            disabled={savingTaskTitle}
+                          />
+                          <button
+                            type="submit"
+                            className="mini-icon-btn is-active"
+                            aria-label="Save task title"
+                            title="Save title"
+                            disabled={savingTaskTitle}
                           >
-                            <Clock size={12} aria-hidden="true" />
-                            {trackedLabel}
-                          </span>
-                        )}
-                      </span>
-                      {isSelected && <span className="task-focus-tag">Focus task</span>}
+                            <Check size={17} />
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-icon-btn"
+                            aria-label="Cancel editing task title"
+                            title="Cancel"
+                            onClick={() => {
+                              setEditingTaskId(null);
+                              setTaskTitleDraft('');
+                            }}
+                            disabled={savingTaskTitle}
+                          >
+                            <X size={17} />
+                          </button>
+                        </form>
+                      ) : (
+                        <span className="task-text">
+                          <span className="task-title">{task.title}</span>
+                          {trackedLabel && (
+                            <span
+                              className={`task-time${task.done && task.trackedSeconds > 0 ? ' is-done' : ''}`}
+                            >
+                              <Clock size={12} aria-hidden="true" />
+                              {trackedLabel}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {isSelected && editingTaskId !== task.id && (
+                        <span className="task-focus-tag">Focus task</span>
+                      )}
                       <span className="task-actions">
-                        {!task.done && (
+                        {editingTaskId !== task.id && (
+                          <button
+                            type="button"
+                            className="mini-icon-btn"
+                            aria-label={`Edit title of "${task.title}"`}
+                            title="Edit title"
+                            onClick={() => startTaskEdit(task.id, task.title)}
+                          >
+                            <Pencil size={16} />
+                          </button>
+                        )}
+                        {!task.done && editingTaskId !== task.id && (
                           <button
                             type="button"
                             className={`mini-icon-btn${isSelected ? ' is-active' : ''}`}

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Gamepad2,
   Globe,
   GraduationCap,
   Link2,
@@ -51,6 +52,7 @@ const KIND_OPTIONS: { id: ActivityKind; label: string }[] = [
   { id: 'website', label: 'Website' },
   { id: 'course', label: 'Course' },
   { id: 'book', label: 'Book' },
+  { id: 'game', label: 'Game' },
   { id: 'other', label: 'Other' },
 ];
 
@@ -59,6 +61,7 @@ const KIND_LABEL: Record<ActivityKind, string> = {
   website: 'Website',
   course: 'Course',
   book: 'Book',
+  game: 'Gaming',
   other: 'Other',
 };
 
@@ -104,6 +107,7 @@ function kindIcon(kind: ActivityKind) {
   if (kind === 'website') return <Globe size={16} aria-hidden="true" />;
   if (kind === 'course') return <GraduationCap size={16} aria-hidden="true" />;
   if (kind === 'book') return <BookOpen size={16} aria-hidden="true" />;
+  if (kind === 'game') return <Gamepad2 size={16} aria-hidden="true" />;
   if (kind === 'other') return <Clock size={16} aria-hidden="true" />;
   return <Wrench size={16} aria-hidden="true" />;
 }
@@ -140,7 +144,7 @@ export function LearningPage() {
   const [allSummary, setAllSummary] = useState<ActivitySummary | null>(null);
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [me, setMe] = useState<LeaderboardRow | null>(null);
-  const [share, setShare] = useState<ShareInfo>({ shareToken: null, trackerToken: null });
+  const [share, setShare] = useState<ShareInfo>({ shareToken: null, trackerTokenSet: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -157,8 +161,6 @@ export function LearningPage() {
   const [editKind, setEditKind] = useState<ActivityKind>('tool');
   const [editName, setEditName] = useState('');
   const [editTopic, setEditTopic] = useState('');
-  const [editMinutes, setEditMinutes] = useState('30');
-  const [editDay, setEditDay] = useState(() => localDayKey());
   const [clearingAuto, setClearingAuto] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [tokenBusy, setTokenBusy] = useState(false);
@@ -246,7 +248,9 @@ export function LearningPage() {
           allSummary.toolsCount,
           'tool or website',
           'tools and websites',
-        )}.`,
+        )} (auto-tracked ${formatDuration(allSummary.autoSeconds)}; self-logged ${formatDuration(
+          allSummary.manualSeconds,
+        )}).`,
       );
       if (allSummary.byName.length > 0) {
         lines.push(
@@ -324,19 +328,17 @@ export function LearningPage() {
     setEditKind(entry.kind);
     setEditName(entry.name);
     setEditTopic(entry.topic);
-    setEditMinutes(String(Math.max(1, Math.round(entry.seconds / 60))));
-    setEditDay(entry.day > today ? today : entry.day);
   };
 
   const handleCancelEdit = () => {
     setEditingId(null);
   };
 
+  // Recorded time and day cannot be edited. Only the type, name and topic change.
   const handleEditSubmit = async (event: FormEvent<HTMLFormElement>, entry: ActivityEntry) => {
     event.preventDefault();
     const cleanName = editName.trim();
     const cleanTopic = editTopic.trim();
-    const mins = Number(editMinutes);
 
     if (!cleanName) {
       notify('Please enter the tool or website name.', 'error');
@@ -346,14 +348,6 @@ export function LearningPage() {
       notify('Please say what you learned.', 'error');
       return;
     }
-    if (!Number.isInteger(mins) || mins < 1 || mins > 720) {
-      notify('Enter a time between 1 minute and 12 hours.', 'error');
-      return;
-    }
-    if (!editDay || editDay > today) {
-      notify('You cannot log time for a future day.', 'error');
-      return;
-    }
 
     setEntryBusyId(entry.id);
     try {
@@ -361,12 +355,10 @@ export function LearningPage() {
         kind: editKind,
         name: cleanName,
         topic: cleanTopic,
-        minutes: mins,
-        day: editDay,
       });
       setEditingId(null);
       setReloadKey((key) => key + 1);
-      notify(`Saved ${cleanName} with ${mins} ${plural(mins, 'minute')}.`, 'success');
+      notify(`Saved changes to ${cleanName}.`, 'success');
     } catch (caught) {
       notify(
         caught instanceof ApiError ? caught.message : 'Could not save that entry. Please try again.',
@@ -423,6 +415,7 @@ export function LearningPage() {
     try {
       const result = await api.enableShare();
       setShare(result);
+      if (result.trackerToken) setShowToken(true);
       notify('Your public stats link is ready.', 'success');
     } catch (caught) {
       notify(
@@ -456,11 +449,36 @@ export function LearningPage() {
     setTokenBusy(true);
     try {
       const result = await api.rotateTrackerToken();
-      setShare((current) => ({ ...current, trackerToken: result.trackerToken }));
-      notify('A new tracker token is ready.', 'success');
+      setShare((current) => ({
+        ...current,
+        trackerToken: result.trackerToken,
+        trackerTokenSet: true,
+      }));
+      setShowToken(true);
+      notify('A new tracker token is ready. Copy it now — it is shown only once.', 'success');
     } catch (caught) {
       notify(
         caught instanceof ApiError ? caught.message : 'Could not make a new token. Please try again.',
+        'error',
+      );
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleRevokeToken = async () => {
+    if (!window.confirm('Turn off the tracker token? Both trackers stop adding time until you make a new token.')) {
+      return;
+    }
+    setTokenBusy(true);
+    try {
+      await api.revokeTrackerToken();
+      setShare((current) => ({ ...current, trackerToken: null, trackerTokenSet: false }));
+      setShowToken(false);
+      notify('The tracker token is off now.', 'info');
+    } catch (caught) {
+      notify(
+        caught instanceof ApiError ? caught.message : 'Could not turn off the token. Please try again.',
         'error',
       );
     } finally {
@@ -518,6 +536,12 @@ export function LearningPage() {
           <span className="learn-stat-label">Learning time</span>
           <strong>{loading && !summary ? '…' : formatDuration(summary?.totalSeconds ?? 0)}</strong>
           <span className="learn-stat-sub">{rangeInfo.phrase}</span>
+          {(summary?.autoSeconds ?? 0) + (summary?.manualSeconds ?? 0) > 0 && (
+            <span className="learn-stat-sub learn-source-split">
+              Auto-tracked {formatDuration(summary?.autoSeconds ?? 0)} · Self-logged{' '}
+              {formatDuration(summary?.manualSeconds ?? 0)}
+            </span>
+          )}
         </div>
         <div className="learn-stat card glass-card">
           <span className="learn-stat-label">Top tool or site</span>
@@ -714,6 +738,12 @@ export function LearningPage() {
                 <h2 id="learn-tools-heading">Time by tool and website</h2>
                 <span className="head-note">{rangeInfo.label}</span>
               </div>
+              {summary && summary.totalSeconds > 0 && (
+                <p className="learn-source-split">
+                  Auto-tracked {formatDuration(summary.autoSeconds)} · Self-logged{' '}
+                  {formatDuration(summary.manualSeconds)}
+                </p>
+              )}
 
               {loading && !summary ? (
                 <div className="chart-loading">
@@ -912,47 +942,12 @@ export function LearningPage() {
                               />
                             </div>
 
-                            <div className="form-field">
-                              <label htmlFor={`edit-minutes-${entry.id}`}>How long (minutes)</label>
-                              <input
-                                id={`edit-minutes-${entry.id}`}
-                                className="text-input"
-                                type="number"
-                                min={1}
-                                max={720}
-                                step={1}
-                                value={editMinutes}
-                                onChange={(event) => setEditMinutes(event.target.value)}
-                                disabled={busy}
-                              />
-                              <div className="learn-quick">
-                                {QUICK_MINUTES.map((value) => (
-                                  <button
-                                    key={value}
-                                    type="button"
-                                    className={`learn-quick-chip${Number(editMinutes) === value ? ' is-active' : ''}`}
-                                    onClick={() => setEditMinutes(String(value))}
-                                    disabled={busy}
-                                  >
-                                    {value < 60 ? `${value}m` : `${value / 60}h`}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="form-field">
-                              <label htmlFor={`edit-day-${entry.id}`}>Day</label>
-                              <input
-                                id={`edit-day-${entry.id}`}
-                                className="text-input"
-                                type="date"
-                                value={editDay}
-                                max={today}
-                                onChange={(event) => setEditDay(event.target.value)}
-                                disabled={busy}
-                              />
-                            </div>
                           </div>
+                          <p className="learn-immutable-note">
+                            Recorded: {formatDuration(entry.seconds)} on {fullDayLabel(entry.day)}.
+                            Time and day cannot be changed. To fix them, delete this entry and add it
+                            again.
+                          </p>
 
                           <div className="learn-entry-edit-actions">
                             <button type="submit" className="btn btn-clay" disabled={busy}>
@@ -1162,10 +1157,13 @@ export function LearningPage() {
                     {showToken ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+                <p className="chart-note learn-token-once">
+                  Copy this token now. It is shown only once and the server keeps only a hash of it.
+                </p>
                 <div className="learn-actions">
                   <button
                     type="button"
-                    className="btn btn-soft"
+                    className="btn btn-clay"
                     onClick={() => void handleCopy(share.trackerToken ?? '', 'token')}
                   >
                     {copied === 'token' ? <Check size={17} aria-hidden="true" /> : <Copy size={17} aria-hidden="true" />}
@@ -1181,28 +1179,76 @@ export function LearningPage() {
                     New token
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="learn-text-btn"
+                  onClick={() => void handleRevokeToken()}
+                  disabled={tokenBusy}
+                >
+                  Turn off token
+                </button>
                 <p className="chart-note">
                   Keep the token private. It only lets the trackers add entries to your log. You can
                   edit or delete any auto entry at any time.
                 </p>
               </>
+            ) : share.trackerTokenSet ? (
+              <>
+                <div className="learn-link-box learn-token-box">
+                  <code>{'•'.repeat(28)}</code>
+                </div>
+                <p className="learn-share-copy">
+                  A tracker token is active. For your safety it is not shown again after you leave
+                  this page. Make a new token if you lost it.
+                </p>
+                <div className="learn-actions">
+                  <button
+                    type="button"
+                    className="btn btn-clay"
+                    onClick={() => void handleRotateToken()}
+                    disabled={tokenBusy}
+                  >
+                    <RefreshCw size={17} className={tokenBusy ? 'spin' : undefined} aria-hidden="true" />
+                    New token
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-soft"
+                    onClick={() => void handleRevokeToken()}
+                    disabled={tokenBusy}
+                  >
+                    Turn off token
+                  </button>
+                </div>
+                <p className="chart-note">
+                  A new token stops the old one at once. Both trackers then need the new token.
+                </p>
+              </>
             ) : (
               <>
                 <p className="learn-share-copy">
-                  Make the public link first. The tracker token comes with it.
+                  {share.shareToken
+                    ? 'The tracker token is off. Make a new one to let the PC tracker or browser helper add time again.'
+                    : 'Make the public link first. The tracker token comes with it.'}
                 </p>
                 <button
                   type="button"
                   className="btn btn-soft learn-wide-btn"
-                  onClick={() => void handleEnableShare()}
-                  disabled={shareBusy}
+                  onClick={() =>
+                    void (share.shareToken ? handleRotateToken() : handleEnableShare())
+                  }
+                  disabled={shareBusy || tokenBusy}
                 >
-                  {shareBusy ? (
+                  {shareBusy || tokenBusy ? (
                     <LoaderCircle size={18} className="spin" aria-hidden="true" />
                   ) : (
                     <Link2 size={18} aria-hidden="true" />
                   )}
-                  {shareBusy ? 'Working…' : 'Get my tracker token'}
+                  {shareBusy || tokenBusy
+                    ? 'Working…'
+                    : share.shareToken
+                      ? 'Make a new token'
+                      : 'Get my tracker token'}
                 </button>
               </>
             )}

@@ -66,17 +66,39 @@
       .bad {
         color: #9a3b2a;
       }
+      .check {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        padding: 8px 10px;
+        margin-bottom: 12px;
+        border: 1px solid #b9a882;
+        border-radius: 9px;
+        background: #fffaf0;
+        font-weight: 500;
+        line-height: 1.35;
+      }
+      .check input {
+        width: 15px;
+        height: 15px;
+        margin: 1px 0 0;
+        flex: none;
+      }
     </style>
   </head>
   <body>
     <h1>Wthme Tracker</h1>
-    <p>Adds the time you spend on each website to your Wthme learning log. It never reads page content.</p>
+    <p>Adds the time you spend on each website to your Wthme learning log. Only the domain is sent by default. It never reads page content.</p>
 
     <label for="serverUrl">Wthme address
       <input id="serverUrl" type="url" placeholder="http://127.0.0.1:8787" />
     </label>
     <label for="token">Tracker token
       <input id="token" type="text" autocomplete="off" spellcheck="false" placeholder="Paste it from the Learning page" />
+    </label>
+    <label class="check" for="sendTitles">
+      <input id="sendTitles" type="checkbox" />
+      <span>Include page titles (optional). Off by default. Turn this on only if you want page titles as topics. URLs and search terms are never sent.</span>
     </label>
     <button id="save" type="button">Save</button>
     <p id="status"></p>

@@ -1,32 +1,88 @@
 // Wthme Tracker: counts the time you spend on each website in your active tab
-// and sends it to your Wthme learning log. It never reads page content.
+// and sends it to your Wthme learning log.
+//
+// Privacy:
+// - Only the site domain is sent by default. URLs, paths, query strings, form
+//   data, and page content are never read or sent.
+// - Page titles are optional ("Include page titles" in the popup, off by default).
+// - Time is only counted while the browser window is focused and you are active.
 
 const DEFAULT_SERVER = 'http://127.0.0.1:8787';
 const FLUSH_MINUTES = 0.5;
 const MAX_SEGMENT_SECONDS = 10 * 60;
+const MAX_PENDING_ENTRIES = 60;
+const PENDING_KEY = 'wthmePending';
 
 /** Active segment: { tabId, site, title, startedAt } */
 let active = null;
-/** Pending seconds: Map<"site\u0000title", { site, title, seconds, startedAt }> */
-const pending = new Map();
+/** Pending entries: Map<id, { id, site, title, seconds, startedAt }> */
+let pending = new Map();
+let pendingLoaded = false;
 
 async function getSettings() {
-  const stored = await chrome.storage.local.get({ serverUrl: DEFAULT_SERVER, token: '' });
+  const stored = await chrome.storage.local.get({
+    serverUrl: DEFAULT_SERVER,
+    token: '',
+    sendTitles: false,
+  });
   return {
     serverUrl: String(stored.serverUrl || DEFAULT_SERVER).replace(/\/+$/, ''),
     token: String(stored.token || ''),
+    sendTitles: stored.sendTitles === true,
   };
+}
+
+function newId() {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `ext-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 async function setStatus(status) {
   await chrome.storage.local.set({ lastStatus: status, currentSite: active ? active.site : null });
 }
 
+async function loadPending() {
+  if (pendingLoaded) return;
+  pendingLoaded = true;
+  try {
+    const stored = await chrome.storage.local.get({ [PENDING_KEY]: [] });
+    const list = Array.isArray(stored[PENDING_KEY]) ? stored[PENDING_KEY] : [];
+    for (const item of list) {
+      if (!item || typeof item.site !== 'string' || !item.id) continue;
+      pending.set(item.id, {
+        id: item.id,
+        site: item.site,
+        title: typeof item.title === 'string' && item.title ? item.title : item.site,
+        seconds: Number(item.seconds) || 0,
+        startedAt: item.startedAt || new Date().toISOString(),
+      });
+    }
+  } catch {
+    // A broken queue must never stop tracking.
+  }
+}
+
+async function savePending() {
+  try {
+    // Drop the oldest entries when the offline queue is full.
+    if (pending.size > MAX_PENDING_ENTRIES) {
+      const sorted = [...pending.values()].sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
+      for (const item of sorted.slice(0, pending.size - MAX_PENDING_ENTRIES)) pending.delete(item.id);
+    }
+    await chrome.storage.local.set({ [PENDING_KEY]: [...pending.values()] });
+  } catch {
+    // Private browsing can block storage; the in-memory queue still works.
+  }
+}
+
+/** Only the domain is taken from a URL. No path, query, or fragment. */
 function siteFromUrl(url) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    let host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
     if (!host) return null;
     return host;
   } catch {
@@ -47,15 +103,21 @@ async function isOwnSite(host, serverUrl) {
 
 function addPending(seconds) {
   if (!active || seconds <= 0) return;
-  const key = `${active.site}\u0000${active.title}`;
-  const current = pending.get(key) || {
+  const title = active.title || active.site;
+  for (const item of pending.values()) {
+    if (item.site === active.site && item.title === title) {
+      item.seconds = Math.min(6 * 60 * 60, item.seconds + seconds);
+      return;
+    }
+  }
+  const entry = {
+    id: newId(),
     site: active.site,
-    title: active.title,
-    seconds: 0,
+    title,
+    seconds: Math.min(6 * 60 * 60, seconds),
     startedAt: new Date().toISOString(),
   };
-  current.seconds = Math.min(6 * 60 * 60, current.seconds + seconds);
-  pending.set(key, current);
+  pending.set(entry.id, entry);
 }
 
 function collect(now = Date.now()) {
@@ -67,10 +129,27 @@ function collect(now = Date.now()) {
   }
 }
 
+function titleFor(settings, site, tabTitle) {
+  if (!settings.sendTitles) return site;
+  return String(tabTitle || site).trim().slice(0, 120) || site;
+}
+
+async function statusNow() {
+  if (!active) return { site: null, title: null };
+  return { site: active.site, title: active.title };
+}
+
+async function pauseTracking() {
+  collect();
+  active = null;
+  await setStatus(await statusNow());
+}
+
 async function switchTo(tab, settings) {
   collect();
   if (!tab || tab.id == null || !tab.url) {
     active = null;
+    await setStatus(await statusNow());
     return;
   }
   const site = siteFromUrl(tab.url);
@@ -79,14 +158,13 @@ async function switchTo(tab, settings) {
     await setStatus(await statusNow());
     return;
   }
-  const title = String(tab.title || site).trim().slice(0, 120) || site;
-  active = { tabId: tab.id, site, title, startedAt: Date.now() };
+  active = {
+    tabId: tab.id,
+    site,
+    title: titleFor(settings, site, tab.title),
+    startedAt: Date.now(),
+  };
   await setStatus(await statusNow());
-}
-
-async function statusNow() {
-  if (!active) return { site: null, title: null };
-  return { site: active.site, title: active.title };
 }
 
 async function getActiveTab() {
@@ -98,17 +176,27 @@ async function getActiveTab() {
   }
 }
 
+async function isUserIdle() {
+  try {
+    if (!chrome.idle || typeof chrome.idle.queryState !== 'function') return false;
+    const state = await chrome.idle.queryState(60);
+    return state !== 'active';
+  } catch {
+    return false;
+  }
+}
+
 async function syncActiveTab() {
+  await loadPending();
   const settings = await getSettings();
+  if (await isUserIdle()) {
+    if (active) await pauseTracking();
+    return;
+  }
   const tab = await getActiveTab();
-  if (
-    active &&
-    tab &&
-    tab.id === active.tabId &&
-    siteFromUrl(tab.url || '') === active.site
-  ) {
-    // Same site is still open; just update the page title for a better topic.
-    const title = String(tab.title || active.title).trim().slice(0, 120) || active.title;
+  if (active && tab && tab.id === active.tabId && siteFromUrl(tab.url || '') === active.site) {
+    // Same site is still open. Update the title only when titles are allowed.
+    const title = titleFor(settings, active.site, tab.title);
     if (title && title !== active.title) {
       collect();
       active.title = title;
@@ -119,29 +207,40 @@ async function syncActiveTab() {
 }
 
 async function flush() {
+  await loadPending();
   collect();
   const settings = await getSettings();
-  if (!settings.token) {
-    pending.clear();
-    await chrome.storage.local.set({
-      lastStatus: { ok: false, at: new Date().toISOString(), message: 'Add your tracker token in the popup.' },
-    });
-    return;
-  }
-  if (pending.size === 0) return;
+  if (pending.size === 0) return { sent: 0, saved: 0 };
+  await savePending();
 
-  const entries = [...pending.values()]
+  if (!settings.token) {
+    await chrome.storage.local.set({
+      lastStatus: {
+        ok: false,
+        at: new Date().toISOString(),
+        message: 'Add your tracker token in the popup. Time is kept until then.',
+      },
+    });
+    return { sent: 0, saved: 0 };
+  }
+
+  // Snapshot ready entries with their ids. Retries reuse the same ids so the
+  // server can drop duplicates.
+  const snapshot = [...pending.values()]
     .filter((item) => item.seconds >= 5)
     .map((item) => ({
-      site: item.site,
-      topic: item.title,
-      seconds: Math.round(item.seconds),
+      id: item.id,
+      sentSeconds: Math.round(item.seconds),
       startedAt: item.startedAt,
+      entry: {
+        id: item.id,
+        site: item.site,
+        topic: item.title || item.site,
+        seconds: Math.round(item.seconds),
+        startedAt: item.startedAt,
+      },
     }));
-  if (entries.length === 0) {
-    pending.clear();
-    return;
-  }
+  if (snapshot.length === 0) return { sent: 0, saved: 0 };
 
   try {
     const response = await fetch(`${settings.serverUrl}/api/tracker/activity`, {
@@ -150,32 +249,42 @@ async function flush() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${settings.token}`,
       },
-      body: JSON.stringify({ entries }),
+      body: JSON.stringify({ entries: snapshot.map((item) => item.entry) }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data?.error || `Server said ${response.status}`);
-    pending.clear();
+
+    for (const sent of snapshot) {
+      const current = pending.get(sent.id);
+      if (!current) continue;
+      const leftover = current.seconds - sent.sentSeconds;
+      if (leftover >= 1) {
+        // Time was added while the request was in flight. Keep it with a new id.
+        pending.delete(sent.id);
+        const next = {
+          id: newId(),
+          site: current.site,
+          title: current.title,
+          seconds: leftover,
+          startedAt: current.startedAt,
+        };
+        pending.set(next.id, next);
+      } else {
+        pending.delete(sent.id);
+      }
+    }
+    await savePending();
     await chrome.storage.local.set({
       lastStatus: {
         ok: true,
         at: new Date().toISOString(),
-        message: `Sent ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} (${data.saved ?? entries.length} saved).`,
+        message: `Sent ${snapshot.length} ${snapshot.length === 1 ? 'entry' : 'entries'} (${data.saved ?? snapshot.length} saved).`,
       },
     });
+    return { sent: snapshot.length, saved: data.saved ?? snapshot.length };
   } catch (error) {
-    // Keep the pending time and try again on the next tick.
-    for (const entry of entries) {
-      if (pending.size > 60) break;
-      const key = `${entry.site}\u0000${entry.topic}`;
-      if (!pending.has(key)) {
-        pending.set(key, {
-          site: entry.site,
-          title: entry.topic,
-          seconds: entry.seconds,
-          startedAt: entry.startedAt,
-        });
-      }
-    }
+    // Keep the same entries (and ids) for the next try. Offline time is not lost.
+    await savePending();
     await chrome.storage.local.set({
       lastStatus: {
         ok: false,
@@ -183,6 +292,7 @@ async function flush() {
         message: `Could not send: ${error?.message || 'server not reachable'}. Will retry.`,
       },
     });
+    return { sent: 0, saved: 0, error: true };
   }
 }
 
@@ -192,54 +302,90 @@ async function ensureAlarm() {
   } catch {
     // The alarm may already exist with the same settings.
   }
+  try {
+    chrome.idle?.setDetectionInterval?.(60);
+  } catch {
+    // Older browsers may not support this.
+  }
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+const hasChromeEvents = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalled;
+
+if (hasChromeEvents) {
+  chrome.runtime.onInstalled.addListener(() => {
+    void ensureAlarm();
+  });
+
+  chrome.runtime.onStartup.addListener(() => {
+    void ensureAlarm();
+  });
+
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message && message.type === 'wthme.settings') {
+      void syncActiveTab();
+    }
+  });
+
+  chrome.tabs?.onActivated?.addListener(() => {
+    void syncActiveTab();
+  });
+
+  chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
+    if (!changeInfo.url && changeInfo.status !== 'complete' && changeInfo.title == null) return;
+    if (!active || tabId === active.tabId) void syncActiveTab();
+  });
+
+  chrome.windows?.onFocusChanged?.addListener((windowId) => {
+    if (windowId === chrome.windows.WINDOW_ID_NONE) {
+      void pauseTracking().then(flush);
+      return;
+    }
+    void syncActiveTab();
+  });
+
+  chrome.alarms?.onAlarm?.addListener((alarm) => {
+    if (alarm.name !== 'wthme-tick') return;
+    void syncActiveTab().then(flush);
+  });
+
+  chrome.idle?.onStateChanged?.addListener((state) => {
+    if (state === 'active') {
+      void syncActiveTab();
+    } else {
+      void pauseTracking().then(flush);
+    }
+  });
+
   void ensureAlarm();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  void ensureAlarm();
-});
-
-chrome.tabs.onActivated.addListener(() => {
   void syncActiveTab();
-});
+}
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (!changeInfo.url && changeInfo.status !== 'complete' && changeInfo.title == null) return;
-  if (active && tabId === active.tabId) {
-    void syncActiveTab();
-  } else if (!active) {
-    void syncActiveTab();
-  }
-});
-
-chrome.windows.onFocusChanged.addListener((windowId) => {
-  if (windowId === chrome.windows.WINDOW_ID_NONE) {
-    collect();
+// Hooks for automated tests. Not used by the browser extension itself.
+globalThis.__wthme = {
+  getSettings,
+  setStatus,
+  loadPending,
+  savePending,
+  siteFromUrl,
+  isOwnSite,
+  addPending,
+  collect,
+  switchTo,
+  statusNow,
+  pauseTracking,
+  syncActiveTab,
+  flush,
+  ensureAlarm,
+  isUserIdle,
+  titleFor,
+  getActive: () => active,
+  setActive: (value) => {
+    active = value;
+  },
+  getPending: () => pending,
+  reset() {
     active = null;
-    void setStatus({ site: null, title: null });
-    void flush();
-    return;
-  }
-  void syncActiveTab();
-});
-
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name !== 'wthme-tick') return;
-  void syncActiveTab().then(flush);
-});
-
-chrome.idle?.onStateChanged?.addListener((state) => {
-  if (state === 'active') {
-    void syncActiveTab();
-  } else {
-    collect();
-    active = null;
-    void flush();
-  }
-});
-
-void ensureAlarm();
-void syncActiveTab();
+    pending = new Map();
+    pendingLoaded = false;
+  },
+};

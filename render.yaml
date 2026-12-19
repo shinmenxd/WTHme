@@ -1,0 +1,43 @@
+# Render blueprint for Wthme.
+# A Node web service with a persistent disk for the SQLite database in /data.
+# Docs: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: wthme
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: DATA_DIR
+        value: /data
+      # Fill these in the Render dashboard (do not commit secrets).
+      - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: TURN_URL
+        sync: false
+      - key: TURN_SECRET
+        sync: false
+      - key: TURN_TTL_SECONDS
+        sync: false
+    disk:
+      name: wthme-data
+      mountPath: /data
+      sizeGB: 1

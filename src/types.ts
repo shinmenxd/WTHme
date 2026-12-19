@@ -3,6 +3,7 @@ export type User = {
   username: string;
   displayName: string;
   avatar: string | null;
+  hideFromCompare?: boolean;
 };
 
 export type Task = {
@@ -60,6 +61,7 @@ export type RoomMember = {
   displayName: string;
   avatar: string | null;
   voice: boolean;
+  speaking?: boolean;
   status: MemberStatus;
 };
 
@@ -87,7 +89,10 @@ export type ChatUser = {
   avatar: string | null;
 };
 
-export type DirectoryUser = ChatUser & { online: boolean };
+export type DirectoryUser = ChatUser & {
+  online: boolean;
+  status?: { kind: 'idle' | 'focus' | 'break'; endsAt: number | null; taskTitle: string | null };
+};
 
 export type GroupCallInfo = {
   count: number;
@@ -121,9 +126,10 @@ export type PeerInfo = {
   avatar?: string | null;
   stream: MediaStream | null;
   state: RTCPeerConnectionState;
+  speaking?: boolean;
 };
 
-export type ActivityKind = 'tool' | 'website' | 'course' | 'book' | 'other';
+export type ActivityKind = 'tool' | 'website' | 'course' | 'book' | 'game' | 'other';
 
 export type ActivityEntry = {
   id: number;
@@ -141,18 +147,29 @@ export type ActivityRange = 'week' | 'month' | 'all';
 export type ActivitySummary = {
   range: ActivityRange;
   totalSeconds: number;
+  manualSeconds: number;
+  autoSeconds: number;
   entries: number;
   toolsCount: number;
   topicsCount: number;
   byKind: { kind: ActivityKind; seconds: number; entries: number }[];
-  byName: { name: string; kind: ActivityKind; seconds: number; entries: number }[];
+  byName: {
+    name: string;
+    kind: ActivityKind;
+    seconds: number;
+    manualSeconds: number;
+    autoSeconds: number;
+    entries: number;
+  }[];
   topics: { topic: string; seconds: number; entries: number }[];
   byDay: { day: string; seconds: number }[];
 };
 
 export type ShareInfo = {
   shareToken: string | null;
-  trackerToken: string | null;
+  trackerTokenSet: boolean;
+  /** Plain-text token. Only present right after it was made, never on reload. */
+  trackerToken?: string | null;
 };
 
 export type PublicShareData = {
@@ -167,6 +184,8 @@ export type PublicShareData = {
   };
   learning: {
     totalSeconds: number;
+    manualSeconds: number;
+    autoSeconds: number;
     entries: number;
     toolsCount: number;
     byKind: { kind: ActivityKind; seconds: number; entries: number }[];

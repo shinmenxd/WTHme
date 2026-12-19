@@ -13,31 +13,24 @@ import { useAuth } from './AuthContext';
 import { useSocket } from './SocketContext';
 import { playChime } from '../lib/chime';
 import { formatDuration } from '../lib/format';
+import {
+  DEFAULT_DURATION_MINUTES,
+  DURATION_LIMITS,
+  clampMinutes,
+  durationsToSeconds,
+  focusElapsedSeconds,
+  nextPhase,
+  sanitizeDurations,
+} from '../lib/timer';
 import type { Dashboard, MemberStatus, Notice, NoticeTone, Task } from '../types';
 
 export type TimerMode = 'focus' | 'short' | 'long';
 
-export const DEFAULT_DURATIONS: Record<TimerMode, number> = {
-  focus: 25 * 60,
-  short: 5 * 60,
-  long: 15 * 60,
-};
+export const DEFAULT_DURATIONS: Record<TimerMode, number> = durationsToSeconds(DEFAULT_DURATION_MINUTES);
 
-/** Allowed timer lengths in minutes. */
-export const DURATION_LIMITS: Record<TimerMode, { min: number; max: number }> = {
-  focus: { min: 1, max: 180 },
-  short: { min: 1, max: 60 },
-  long: { min: 1, max: 90 },
-};
+export { DURATION_LIMITS };
 
 const DURATIONS_STORAGE_KEY = 'wthme-durations';
-
-function clampMinutes(mode: TimerMode, value: unknown): number {
-  const fallback = DEFAULT_DURATIONS[mode] / 60;
-  const mins = Math.round(Number(value));
-  if (!Number.isFinite(mins)) return fallback;
-  return Math.min(DURATION_LIMITS[mode].max, Math.max(DURATION_LIMITS[mode].min, mins));
-}
 
 function loadDurations(): Record<TimerMode, number> {
   let minutes: Partial<Record<TimerMode, unknown>> = {};
@@ -47,11 +40,7 @@ function loadDurations(): Record<TimerMode, number> {
   } catch {
     minutes = {};
   }
-  return {
-    focus: clampMinutes('focus', minutes.focus) * 60,
-    short: clampMinutes('short', minutes.short) * 60,
-    long: clampMinutes('long', minutes.long) * 60,
-  };
+  return durationsToSeconds(sanitizeDurations(minutes));
 }
 
 export const MODE_LABELS: Record<TimerMode, string> = {
@@ -90,9 +79,11 @@ type StudyContextValue = {
   switchMode: (mode: TimerMode) => void;
   toggleTimer: () => void;
   finishFocusEarly: () => Promise<void>;
+  skipTimer: () => void;
   resetTimer: () => void;
   selectTask: (taskId: number | null) => void;
   addTask: (title: string) => Promise<void>;
+  renameTask: (taskId: number, title: string) => Promise<void>;
   setTaskDone: (taskId: number, done: boolean) => Promise<void>;
   deleteTask: (taskId: number) => Promise<void>;
 };
@@ -284,8 +275,9 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       playChime();
 
       if (finishedMode === 'focus') {
-        const nextRound = (finishedRound + 1) % 4;
-        const nextMode: TimerMode = nextRound === 0 ? 'long' : 'short';
+        const next = nextPhase('focus', finishedRound);
+        const nextRound = next.round;
+        const nextMode = next.mode;
         setTimer((previous) => ({
           ...previous,
           mode: nextMode,
@@ -299,6 +291,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
           const result = await api.logSession(durationsRef.current.focus, finishedTask?.id ?? null);
           setDashboard(result.dashboard);
           setLastCompletedAt(Date.now());
+          // Keep the task time labels in step with the new round.
+          api
+            .tasks()
+            .then((tasksResult) => setTasks(sortTasks(tasksResult.tasks)))
+            .catch(() => undefined);
           notify(
             nextRound === 0
               ? 'Focus round saved. Take a long break.'
@@ -381,19 +378,46 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  // Move to the next phase without logging any time.
+  const skipTimer = useCallback(() => {
+    const current = timerRef.current;
+    if (completingRef.current) return;
+    const next = nextPhase(current.mode, current.round);
+    setTimer((previous) => ({
+      ...previous,
+      mode: next.mode,
+      remaining: durationsRef.current[next.mode],
+      running: false,
+      endAt: null,
+      round: next.round,
+    }));
+    notify(
+      current.mode === 'focus'
+        ? `Focus round skipped. Nothing was logged. Next up: ${next.mode === 'long' ? 'long break' : 'short break'}.`
+        : 'Break skipped. Ready for a focus round.',
+      'info',
+    );
+  }, [notify]);
+
   // End a focus block early and save the real focused time to the selected task.
   const finishFocusEarly = useCallback(async () => {
     const current = timerRef.current;
     if (current.mode !== 'focus' || completingRef.current) return;
-    const elapsed = Math.max(0, durationsRef.current.focus - current.remaining);
+    // Use the live end time when running so the saved seconds are exact.
+    const liveRemaining =
+      current.running && current.endAt != null
+        ? Math.max(0, Math.ceil((current.endAt - Date.now()) / 1000))
+        : current.remaining;
+    const elapsed = focusElapsedSeconds(durationsRef.current.focus, liveRemaining);
     if (elapsed < 60) {
       notify('Focus for at least one minute before you log time.', 'info');
       return;
     }
 
     completingRef.current = true;
-    const nextRound = (current.round + 1) % 4;
-    const nextMode: TimerMode = nextRound === 0 ? 'long' : 'short';
+    const next = nextPhase('focus', current.round);
+    const nextRound = next.round;
+    const nextMode = next.mode;
     const task = current.selectedTask;
     setTimer((previous) => ({
       ...previous,
@@ -408,6 +432,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       const result = await api.logSession(elapsed, task?.id ?? null);
       setDashboard(result.dashboard);
       setLastCompletedAt(Date.now());
+      // Keep the task time labels in step with the new round.
+      api
+        .tasks()
+        .then((tasksResult) => setTasks(sortTasks(tasksResult.tasks)))
+        .catch(() => undefined);
       notify(
         `Logged ${formatDuration(elapsed)}${task ? ` on "${task.title}"` : ''}. Take a break.`,
         'success',
@@ -437,6 +466,17 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   const addTask = useCallback(async (title: string) => {
     const result = await api.addTask(title);
     setTasks((previous) => sortTasks([result.task, ...previous]));
+  }, []);
+
+  const renameTask = useCallback(async (taskId: number, title: string) => {
+    const result = await api.renameTask(taskId, title);
+    setTasks((previous) => sortTasks(previous.map((task) => (task.id === taskId ? result.task : task))));
+    setDashboard(result.dashboard);
+    setTimer((previous) =>
+      previous.selectedTask?.id === taskId
+        ? { ...previous, selectedTask: { id: result.task.id, title: result.task.title } }
+        : previous,
+    );
   }, []);
 
   const setTaskDone = useCallback(
@@ -489,9 +529,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       switchMode,
       toggleTimer,
       finishFocusEarly,
+      skipTimer,
       resetTimer,
       selectTask,
       addTask,
+      renameTask,
       setTaskDone,
       deleteTask,
     }),
@@ -513,9 +555,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       switchMode,
       toggleTimer,
       finishFocusEarly,
+      skipTimer,
       resetTimer,
       selectTask,
       addTask,
+      renameTask,
       setTaskDone,
       deleteTask,
     ],

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Crown, Flame, ListChecks, LoaderCircle, Timer, Trophy } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { Avatar } from '../components/Avatar';
 import { firstName, formatDuration, plural } from '../lib/format';
@@ -23,7 +24,6 @@ function summaryText(
   you: LeaderboardRow | null,
   leader: LeaderboardRow | null,
   hasActivity: boolean,
-  range: Range,
 ): string {
   if (!hasActivity) {
     return 'Finish a focus round or tick off a task to put the first number on the board.';
@@ -49,6 +49,7 @@ function summaryText(
 }
 
 export function ComparePage() {
+  const { user } = useAuth();
   const { lastCompletedAt, notify } = useStudy();
   const [range, setRange] = useState<Range>('week');
   const [metric, setMetric] = useState<'focus' | 'tasks'>('focus');
@@ -123,6 +124,7 @@ export function ComparePage() {
           <h1>Compare</h1>
           <p className="page-sub">
             See how everyone is doing. The board sorts by focus time first, then by tasks done.
+            Focus time is timer-logged in Wthme. Tasks done are marked by hand.
           </p>
         </div>
         <div className="range-tabs" aria-label="Time range">
@@ -139,6 +141,13 @@ export function ComparePage() {
         </div>
       </div>
 
+      {user?.hideFromCompare && (
+        <p className="compare-privacy-note" role="status">
+          You are hidden from the Compare board. Your name does not appear on the board for others.
+          You can change this in your profile settings.
+        </p>
+      )}
+
       <section className="compare-hero" aria-labelledby="compare-headline">
         <div className="compare-hero-copy">
           <span className="hero-icon" aria-hidden="true">
@@ -148,7 +157,7 @@ export function ComparePage() {
           <p>
             {loading
               ? 'Getting everyone’s focus hours and finished tasks.'
-              : summaryText(rows, you, leader, hasActivity, range)}
+              : summaryText(rows, you, leader, hasActivity)}
           </p>
         </div>
 
@@ -332,7 +341,10 @@ export function ComparePage() {
             </div>
           )}
 
-          <p className="chart-note">Bars compare everyone in this range. Your bar is orange.</p>
+          <p className="chart-note">
+            Bars compare everyone in this range. Your bar is orange. Focus time is timer-logged;
+            tasks done are self-reported.
+          </p>
           <div className="chart-stats">
             <div>
               <span>Board total</span>

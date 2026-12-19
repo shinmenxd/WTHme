@@ -1,6 +1,14 @@
 # Wthme PC tracker
-# Notes the app or browser window you use now and sends the time to Wthme.
-# It reads the title of the active window only. It never reads files, keys, or page content.
+# Notes the app or game you use now and sends the time to Wthme.
+# Privacy: it sends only the mapped app/game name. Window titles are optional
+# (-CollectTitles or "collectTitles": true in config.json). It never reads files,
+# keystrokes, passwords, screenshots, page content, camera, or microphone.
+#
+# Controls:
+#   - Pause: create a file named pause.flag next to this script (or pass -PauseFile).
+#   - Exclude private apps: list process names in exclude.txt (one per line, # = comment)
+#     or in config.json as "excludeApps": ["chrome", "discord"].
+#   - Offline: unsent time is kept in queue.json and retried with the same ids.
 # Close this window or press Ctrl+C to stop it.
 
 param(
@@ -10,12 +18,23 @@ param(
   [int]$PollSeconds = 2,
   [int]$IdleSeconds = 120,
   [int]$RunSeconds = 0,
-  [switch]$NoPrompt
+  [switch]$NoPrompt,
+  [switch]$CollectTitles,
+  [string]$ExcludedApps = '',
+  [string]$PauseFile = '',
+  [string]$QueueFile = '',
+  [string]$ConfigPath = '',
+  [string]$ExcludeFile = '',
+  [string]$SimulateFile = '',
+  [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ConfigPath = Join-Path $Here 'config.json'
+if (-not $ConfigPath) { $ConfigPath = Join-Path $Here 'config.json' }
+if (-not $PauseFile) { $PauseFile = Join-Path $Here 'pause.flag' }
+if (-not $QueueFile) { $QueueFile = Join-Path $Here 'queue.json' }
+if (-not $ExcludeFile) { $ExcludeFile = Join-Path $Here 'exclude.txt' }
 
 try { $Host.UI.RawUI.WindowTitle = 'Wthme PC tracker (running)' } catch {}
 
@@ -34,31 +53,49 @@ if (-not $Server) {
   if ($config -and $config.serverUrl) { $Server = [string]$config.serverUrl } else { $Server = 'http://127.0.0.1:8787' }
 }
 if (-not $Token -and $config -and $config.token) { $Token = [string]$config.token }
+if ($config -and ($config.collectTitles -eq $true)) { $CollectTitles = $true }
 $Server = $Server.Trim().TrimEnd('/')
 
-if (-not $Token) {
-  if ($NoPrompt) {
-    Write-Host 'No tracker token found. Add it to pc-tracker/config.json.' -ForegroundColor Red
-    exit 1
+$excluded = New-Object System.Collections.Generic.HashSet[string]
+function Add-Excluded([string]$raw) {
+  foreach ($part in ($raw -split '[,\r\n]+')) {
+    $clean = $part.Trim().ToLowerInvariant()
+    if ($clean -and -not $clean.StartsWith('#')) { [void]$excluded.Add($clean) }
   }
-  Write-Host ''
-  Write-Host 'Wthme PC tracker needs your tracker token.' -ForegroundColor Cyan
-  Write-Host 'Open Wthme -> Learning. In the tracker card, click "Copy token".'
-  Write-Host ''
-  $ServerInput = Read-Host "Wthme server address [$Server]"
-  if ($ServerInput.Trim()) { $Server = $ServerInput.Trim().TrimEnd('/') }
-  $Token = (Read-Host 'Paste tracker token').Trim()
-  if ($Token.Length -lt 16) {
-    Write-Host 'That token is too short. Nothing was saved.' -ForegroundColor Red
-    exit 1
+}
+if ($ExcludedApps) { Add-Excluded $ExcludedApps }
+if ($config -and $config.excludeApps) { Add-Excluded ([string]::Join(',', @($config.excludeApps))) }
+if (Test-Path $ExcludeFile) {
+  try { Add-Excluded (Get-Content -Path $ExcludeFile -Raw -Encoding UTF8) } catch {}
+}
+
+if (-not $SimulateFile -and -not $DryRun) {
+  if (-not $Token) {
+    if ($NoPrompt) {
+      Write-Host 'No tracker token found. Add it to pc-tracker/config.json.' -ForegroundColor Red
+      exit 1
+    }
+    Write-Host ''
+    Write-Host 'Wthme PC tracker needs your tracker token.' -ForegroundColor Cyan
+    Write-Host 'Open Wthme -> Learning. In the tracker card, click "Copy token".'
+    Write-Host ''
+    $ServerInput = Read-Host "Wthme server address [$Server]"
+    if ($ServerInput.Trim()) { $Server = $ServerInput.Trim().TrimEnd('/') }
+    $Token = (Read-Host 'Paste tracker token').Trim()
+    if ($Token.Length -lt 16) {
+      Write-Host 'That token is too short. Nothing was saved.' -ForegroundColor Red
+      exit 1
+    }
+    $toSave = @{ serverUrl = $Server; token = $Token } | ConvertTo-Json
+    Set-Content -Path $ConfigPath -Value $toSave -Encoding UTF8
+    Write-Host "Saved your settings in $ConfigPath"
   }
-  $toSave = @{ serverUrl = $Server; token = $Token } | ConvertTo-Json
-  Set-Content -Path $ConfigPath -Value $toSave -Encoding UTF8
-  Write-Host "Saved your settings in $ConfigPath"
 }
 
 # ----------------------------- Windows calls -----------------------------
+# Skipped in simulation / dry-run so tests can run without Windows APIs.
 
+if (-not $SimulateFile -and -not $DryRun) {
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -86,6 +123,9 @@ public static class WthmeWin {
   }
 }
 "@
+}
+
+# ----------------------------- classification -----------------------------
 
 $BrowserMap = @{
   'chrome'   = 'Google Chrome'
@@ -144,8 +184,100 @@ $AppMap = @{
   'mspaint'           = 'Paint'
 }
 
+# Process name (lower case, without .exe) -> game name.
+# Games classify as Kind "game" so they show up as e.g. "GTA 5 — Gaming — 5 hours".
+$GameMap = @{
+  'gta5'              = 'GTA 5'
+  'playgtav'          = 'GTA 5'
+  'gtav'              = 'GTA 5'
+  'rdr2'              = 'Red Dead Redemption 2'
+  'minecraft'         = 'Minecraft'
+  'minecraftlauncher' = 'Minecraft'
+  'javaw'             = 'Minecraft'
+  'cs2'               = 'Counter-Strike 2'
+  'csgo'              = 'Counter-Strike'
+  'valorant'          = 'Valorant'
+  'valorant-win64-shipping' = 'Valorant'
+  'fortniteclient-win64-shipping' = 'Fortnite'
+  'eldenring'         = 'Elden Ring'
+  'dota2'             = 'Dota 2'
+  'league of legends' = 'League of Legends'
+  'leagueclient'      = 'League of Legends'
+  'overwatch'         = 'Overwatch'
+  'witcher3'          = 'The Witcher 3'
+  'cyberpunk2077'     = 'Cyberpunk 2077'
+  'stardew valley'    = 'Stardew Valley'
+  'among us'          = 'Among Us'
+  'rocketleague'      = 'Rocket League'
+  'fifa23'            = 'FIFA 23'
+  'fc24'              = 'EA Sports FC 24'
+  'fc25'              = 'EA Sports FC 25'
+  'forzahorizon5'     = 'Forza Horizon 5'
+  'skyrimse'          = 'Skyrim'
+  'terraria'          = 'Terraria'
+  'robloxplayerbeta'  = 'Roblox'
+  'robloxplayer'      = 'Roblox'
+  'brawlhalla'        = 'Brawlhalla'
+  'hl2'               = 'Half-Life 2'
+  'sekiro'            = 'Sekiro'
+  'dark souls iii'    = 'Dark Souls III'
+  'darksoulsiii'      = 'Dark Souls III'
+  'hollow_knight'     = 'Hollow Knight'
+  'cuphead'           = 'Cuphead'
+  'genshinimpact'     = 'Genshin Impact'
+  'battle.net'        = 'Battle.net'
+}
+
 $SkipTitlePattern = '^(Program Manager|Windows Input Experience|Search|SearchHost|Start|Task Switching|Lock screen|Wthme PC tracker.*)$'
 $BrowserSuffixPattern = '\s[-—]\s(Google Chrome|Microsoft Edge|Mozilla Firefox|Firefox|Brave|Opera|Vivaldi|Arc)( and \d+ more pages?)?$'
+
+function Test-Excluded([string]$procName) {
+  if (-not $procName) { return $false }
+  $lower = $procName.Trim().ToLowerInvariant()
+  if ($lower.EndsWith('.exe')) { $lower = $lower.Substring(0, $lower.Length - 4) }
+  return $excluded.Contains($lower)
+}
+
+# Pure classifier: process name + optional window title -> @{ Kind; Name; Topic } or $null.
+function Resolve-Activity {
+  param(
+    [string]$ProcessName,
+    [string]$Title = '',
+    [bool]$UseTitles = $false
+  )
+  if (-not $ProcessName) { return $null }
+  $procName = $ProcessName.Trim().ToLowerInvariant()
+  if ($procName.EndsWith('.exe')) { $procName = $procName.Substring(0, $procName.Length - 4) }
+  if (-not $procName) { return $null }
+  if (Test-Excluded $procName) { return $null }
+
+  $cleanTitle = ($Title -replace '\s+', ' ').Trim()
+
+  if ($GameMap.ContainsKey($procName)) {
+    $gameName = $GameMap[$procName]
+    $topic = 'Gaming'
+    if ($UseTitles -and $cleanTitle) { $topic = $cleanTitle }
+    return @{ Kind = 'game'; Name = $gameName; Topic = $topic }
+  }
+
+  if ($BrowserMap.ContainsKey($procName)) {
+    $browserName = $BrowserMap[$procName]
+    if ($UseTitles -and $cleanTitle) {
+      $topic = ($cleanTitle -replace $BrowserSuffixPattern, '').Trim()
+      if (-not $topic) { $topic = $browserName }
+      if ($topic.Length -gt 120) { $topic = $topic.Substring(0, 120) }
+      return @{ Kind = 'website'; Name = $browserName; Topic = $topic }
+    }
+    return @{ Kind = 'tool'; Name = $browserName; Topic = 'Browsing' }
+  }
+
+  $name = $procName
+  if ($AppMap.ContainsKey($procName)) { $name = $AppMap[$procName] } else { $name = $ProcessName.Trim() }
+  $topic = $name
+  if ($UseTitles -and $cleanTitle) { $topic = $cleanTitle }
+  if ($topic.Length -gt 120) { $topic = $topic.Substring(0, 120) }
+  return @{ Kind = 'tool'; Name = $name; Topic = $topic }
+}
 
 function Get-WindowInfo {
   try {
@@ -157,128 +289,262 @@ function Get-WindowInfo {
     if ($winPid -eq 0) { return $null }
 
     $proc = Get-Process -Id $winPid -ErrorAction Stop
+    $procName = $proc.ProcessName.ToLowerInvariant()
+    if (Test-Excluded $procName) { return $null }
+
     $title = ([WthmeWin]::WindowTitle($hwnd)).Trim()
     if (-not $title) { return $null }
     if ($title -match $SkipTitlePattern) { return $null }
     # Skip the Wthme site in a browser so its own time is not logged.
     if ($title -match 'focus together' -or $title -match '^Wthme\s[-—]') { return $null }
 
-    $procName = $proc.ProcessName.ToLowerInvariant()
-
-    if ($BrowserMap.ContainsKey($procName)) {
-      $name = $BrowserMap[$procName]
-      $topic = ($title -replace $BrowserSuffixPattern, '').Trim()
-      if (-not $topic) { $topic = $name }
-      return @{ Kind = 'website'; Name = $name; Topic = $topic }
-    }
-
-    if ($AppMap.ContainsKey($procName)) {
-      $name = $AppMap[$procName]
-    } else {
-      $name = $proc.ProcessName
-      if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
-    }
-    if ($title.Length -gt 120) { $title = $title.Substring(0, 120) }
-    return @{ Kind = 'tool'; Name = $name; Topic = $title }
+    # Read the window title only when titles are allowed (privacy).
+    $useTitles = [bool]$CollectTitles
+    $info = Resolve-Activity -ProcessName $proc.ProcessName -Title $(if ($useTitles) { $title } else { '' }) -UseTitles $useTitles
+    if ($null -eq $info) { return $null }
+    return $info
   } catch {
     return $null
   }
 }
 
-# ----------------------------- sending -----------------------------
+# ----------------------------- state -----------------------------
 
 $pending = @{}
 $tokenSafe = $Token
 
-function Send-Pending {
-  $ready = @()
-  foreach ($key in @($pending.Keys)) {
-    $item = $pending[$key]
-    if ($item.seconds -ge 5) { $ready += $key }
-  }
-  if ($ready.Count -eq 0) { return }
+function New-EntryId {
+  return [guid]::NewGuid().ToString()
+}
 
+function Add-Sample {
+  param($info, [double]$delta, [DateTime]$now, [System.Collections.IDictionary]$store)
+  if ($null -eq $info -or $delta -le 0) { return }
+  $key = "$($info.Kind)|$($info.Name)|$($info.Topic)"
+  if ($store.ContainsKey($key)) {
+    $store[$key].seconds += $delta
+  } else {
+    $store[$key] = @{
+      id        = (New-EntryId)
+      kind      = $info.Kind
+      name      = $info.Name
+      topic     = $info.Topic
+      seconds   = $delta
+      startedAt = $now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+  }
+}
+
+function Get-SendableEntries {
+  param([System.Collections.IDictionary]$store, [DateTime]$now)
   $entries = @()
-  foreach ($key in $ready) {
-    $item = $pending[$key]
+  foreach ($key in @($store.Keys)) {
+    $item = $store[$key]
+    $secs = [int][Math]::Round($item.seconds)
+    if ($secs -lt 5) { continue }
+    if ($secs -gt 6 * 60 * 60) { $secs = 6 * 60 * 60 }
+    # Use a moving window ending now so overlap detection stays accurate.
+    $start = $now.ToUniversalTime().AddSeconds(-$secs).ToString('yyyy-MM-ddTHH:mm:ssZ')
     $entries += @{
+      id        = [string]$item.id
       kind      = $item.kind
       name      = $item.name
       topic     = $item.topic
-      seconds   = [int][Math]::Round($item.seconds)
-      startedAt = $item.startedAt
+      seconds   = $secs
+      startedAt = $start
+      _key      = $key
+    }
+  }
+  return ,$entries
+}
+
+function Save-Queue {
+  param([System.Collections.IDictionary]$store)
+  try {
+    $list = @()
+    foreach ($key in @($store.Keys)) {
+      $item = $store[$key]
+      $list += @{
+        key       = $key
+        id        = $item.id
+        kind      = $item.kind
+        name      = $item.name
+        topic     = $item.topic
+        seconds   = $item.seconds
+        startedAt = $item.startedAt
+      }
+    }
+    $json = @{ entries = @($list) } | ConvertTo-Json -Depth 5 -Compress
+    Set-Content -Path $QueueFile -Value $json -Encoding UTF8
+  } catch {}
+}
+
+function Load-Queue {
+  param([System.Collections.IDictionary]$store)
+  if (-not (Test-Path $QueueFile)) { return }
+  try {
+    $raw = Get-Content -Path $QueueFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($item in @($raw.entries)) {
+      if ($null -eq $item -or -not $item.id -or -not $item.name) { continue }
+      $key = [string]$item.key
+      if (-not $key) { $key = "$($item.kind)|$($item.name)|$($item.topic)" }
+      $store[$key] = @{
+        id        = [string]$item.id
+        kind      = [string]$item.kind
+        name      = [string]$item.name
+        topic     = [string]$item.topic
+        seconds   = [double]$item.seconds
+        startedAt = [string]$item.startedAt
+      }
+    }
+  } catch {}
+}
+
+function Send-Pending {
+  param([System.Collections.IDictionary]$store)
+  $entries = Get-SendableEntries -store $store -now (Get-Date)
+  if ($entries.Count -eq 0) { return @{ saved = 0; skipped = 0; sent = 0 } }
+
+  $wire = @()
+  foreach ($entry in $entries) {
+    $wire += @{
+      id        = $entry.id
+      kind      = $entry.kind
+      name      = $entry.name
+      topic     = $entry.topic
+      seconds   = $entry.seconds
+      startedAt = $entry.startedAt
     }
   }
 
+  if ($DryRun) {
+    return @{ saved = 0; skipped = 0; sent = 0; dryRunEntries = $wire }
+  }
+
   try {
-    $body = @{ entries = @($entries) } | ConvertTo-Json -Depth 5 -Compress
+    $body = @{ entries = @($wire) } | ConvertTo-Json -Depth 5 -Compress
     $headers = @{ Authorization = "Bearer $tokenSafe" }
     # Windows PowerShell 5.1 needs TLS 1.2 for https servers.
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
     $result = Invoke-RestMethod -Uri "$Server/api/tracker/activity" -Method Post -ContentType 'application/json' -Headers $headers -Body $body -TimeoutSec 20
-    foreach ($key in $ready) { $pending.Remove($key) }
+    foreach ($entry in $entries) { $store.Remove($entry._key) }
+    Save-Queue -store $store
     $stamp = Get-Date -Format 'HH:mm:ss'
     $saved = 0
     if ($null -ne $result.saved) { $saved = $result.saved }
-    Write-Host "[$stamp] Sent $($ready.Count) entries. Saved: $saved." -ForegroundColor Green
+    Write-Host "[$stamp] Sent $($entries.Count) entries. Saved: $saved." -ForegroundColor Green
+    return @{ saved = [int]$saved; skipped = 0; sent = $entries.Count }
   } catch {
+    # Keep the entries (with their ids) and retry later. Ids stop duplicate entries.
+    Save-Queue -store $store
     $stamp = Get-Date -Format 'HH:mm:ss'
     Write-Host "[$stamp] Could not send: $($_.Exception.Message). Will try again." -ForegroundColor Yellow
+    return @{ saved = 0; skipped = 0; sent = 0; error = $true }
   }
+}
+
+function Test-Paused {
+  return (Test-Path $PauseFile)
+}
+
+# ----------------------------- simulation mode -----------------------------
+# -SimulateFile reads JSON events and runs the same maths without Windows APIs:
+#   [{ "at": 0, "process": "GTA5", "title": "GTA V", "idleMs": 0, "paused": false }, ...]
+# "at" is seconds from the start. With -DryRun the entries that would be sent
+# are printed as JSON { "entries": [...] }.
+
+if ($SimulateFile) {
+  $events = Get-Content -Path $SimulateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+  $base = [DateTime]::UtcNow
+  $lastAt = 0.0
+  $store = @{}
+  foreach ($event in @($events)) {
+    $at = [double]$event.at
+    $delta = $at - $lastAt
+    $lastAt = $at
+    if ($delta -lt 0) { $delta = 0 }
+    # A huge gap means the PC slept or the tracker stopped. Do not count it.
+    if ($delta -gt ([Math]::Max($PollSeconds * 5, $IdleSeconds))) { $delta = 0 }
+    $paused = [bool]$event.paused
+    if (-not $paused) { $paused = (Test-Paused) }
+    $idleMs = 0
+    if ($null -ne $event.idleMs) { $idleMs = [double]$event.idleMs }
+    if ($paused -or $idleMs -ge ($IdleSeconds * 1000)) { continue }
+    $useTitles = [bool]$CollectTitles
+    if ($null -ne $event.collectTitles) { $useTitles = [bool]$event.collectTitles }
+    $info = Resolve-Activity -ProcessName ([string]$event.process) -Title ([string]$event.title) -UseTitles $useTitles
+    if ($null -eq $info) { continue }
+    $now = $base.AddSeconds($at)
+    Add-Sample -info $info -delta $delta -now $now -store $store
+    if ($event.flush -eq $true) {
+      [void](Send-Pending -store $store)
+    }
+  }
+  $ready = Get-SendableEntries -store $store -now $base.AddSeconds($lastAt)
+  foreach ($entry in $ready) { $entry.Remove('_key') }
+  $final = @{ entries = @($ready) }
+  if ($DryRun) {
+    $final | ConvertTo-Json -Depth 6 -Compress
+  } else {
+    [void](Send-Pending -store $store)
+    $final | ConvertTo-Json -Depth 6 -Compress
+  }
+  exit 0
 }
 
 # ----------------------------- main loop -----------------------------
 
+Load-Queue -store $pending
+
 Write-Host ''
 Write-Host 'Wthme PC tracker is running.' -ForegroundColor Green
 Write-Host "Server: $Server"
-Write-Host "It notes the app or browser tab in front of you and sends the time every $FlushSeconds seconds."
+Write-Host "It notes the app or game in front of you and sends the time every $FlushSeconds seconds."
+Write-Host "Pause: create $PauseFile. Exclude apps: edit $ExcludeFile."
+if (-not $CollectTitles) { Write-Host 'Window titles are not collected. Add -CollectTitles to include them.' }
 Write-Host 'Close this window or press Ctrl+C to stop.'
 Write-Host ''
 
-$pending = @{}
 $last = Get-Date
 $lastFlush = $last
 $startedAt = $last
-$lastLabel = ''
 
 while ($true) {
   Start-Sleep -Seconds $PollSeconds
   $now = Get-Date
   $delta = ($now - $last).TotalSeconds
   $last = $now
-  if ($delta -lt 0 -or $delta -gt ($PollSeconds * 5)) { $delta = $PollSeconds }
+  # Sleep/wake or a long pause: never count the gap as tracked time.
+  if ($delta -lt 0 -or $delta -gt ($PollSeconds * 5)) { $delta = 0 }
 
+  $paused = Test-Paused
   $info = $null
-  try {
-    $idleMs = [WthmeWin]::IdleMilliseconds()
-    if ($idleMs -lt ($IdleSeconds * 1000)) { $info = Get-WindowInfo }
-  } catch {
-    $info = $null
+  if (-not $paused) {
+    try {
+      $idleMs = [WthmeWin]::IdleMilliseconds()
+      if ($idleMs -lt ($IdleSeconds * 1000)) { $info = Get-WindowInfo }
+    } catch {
+      $info = $null
+    }
   }
 
-  if ($null -ne $info) {
-    $key = "$($info.Kind)|$($info.Name)|$($info.Topic)"
-    if ($pending.ContainsKey($key)) {
-      $pending[$key].seconds += $delta
-    } else {
-      $pending[$key] = @{
-        kind      = $info.Kind
-        name      = $info.Name
-        topic     = $info.Topic
-        seconds   = $delta
-        startedAt = $now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-      }
-    }
+  if ($null -ne $info -and $delta -gt 0) {
+    Add-Sample -info $info -delta $delta -now $now -store $pending
   }
 
   if (($now - $lastFlush).TotalSeconds -ge $FlushSeconds) {
     $lastFlush = $now
-    Send-Pending
+    if (Test-Path $QueueFile) {
+      [void](Send-Pending -store $pending)
+    } elseif ($pending.Count -gt 0) {
+      [void](Send-Pending -store $pending)
+    } else {
+      Save-Queue -store $pending
+    }
   }
 
   if ($RunSeconds -gt 0 -and (($now - $startedAt).TotalSeconds -ge $RunSeconds)) { break }
 }
 
-Send-Pending
+[void](Send-Pending -store $pending)
 Write-Host 'Wthme PC tracker stopped.' -ForegroundColor Cyan

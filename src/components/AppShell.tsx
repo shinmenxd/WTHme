@@ -18,6 +18,8 @@ import {
   Timer,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -41,7 +43,10 @@ export function AppShell() {
     voiceBusy,
     voiceOn,
     muted,
+    deafened,
+    speaking,
     toggleMute,
+    toggleDeafen,
     stopVoice,
   } = useSocket();
   const { notice, dismissNotice } = useStudy();
@@ -192,10 +197,23 @@ export function AppShell() {
               : activeCall.scope === 'room'
                 ? 'Room call'
                 : `Call with ${activeCall.target.displayName}`}
+            {speaking && <span className="speaking-pill">Speaking</span>}
           </span>
           <button type="button" className="btn btn-small call-bar-btn" onClick={toggleMute}>
-            {muted ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
-            {muted ? 'Unmute' : 'Mute'}
+            {muted || deafened ? (
+              <MicOff size={15} aria-hidden="true" />
+            ) : (
+              <Mic size={15} aria-hidden="true" />
+            )}
+            {muted || deafened ? 'Unmute' : 'Mute'}
+          </button>
+          <button type="button" className="btn btn-small call-bar-btn" onClick={toggleDeafen}>
+            {deafened ? (
+              <Volume2 size={15} aria-hidden="true" />
+            ) : (
+              <VolumeX size={15} aria-hidden="true" />
+            )}
+            {deafened ? 'Undeafen' : 'Deafen'}
           </button>
           <button type="button" className="btn btn-small call-bar-btn call-bar-leave" onClick={stopVoice}>
             <PhoneOff size={15} aria-hidden="true" />

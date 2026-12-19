@@ -29,11 +29,20 @@ function loadEnvFile() {
 }
 loadEnvFile();
 
-const PORT = Number(process.env.WTHME_PORT) || 8787;
+const PORT = Number(process.env.WTHME_PORT ?? process.env.PORT) || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
 const COOKIE_NAME = 'nook_session';
 const SESSION_DAYS = 30;
-const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const COOKIE_SECURE =
+  process.env.COOKIE_SECURE === '1' || (IS_PRODUCTION && process.env.COOKIE_SECURE !== '0');
+const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+const ALLOWED_ORIGINS = new Set(
+  String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+);
 const AVATAR_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const OAUTH_STATE_COOKIE = 'nook_oauth_state';
 const OAUTH_APP_URL = String(process.env.APP_URL || process.env.WTHME_URL || '').replace(/\/+$/, '');
@@ -52,7 +61,64 @@ const OAUTH_PROVIDERS = {
 
 const app = express();
 app.disable('x-powered-by');
+if (TRUST_PROXY) app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
+
+// Basic security headers. No external CDN is used, so the policy stays tight.
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'DENY');
+  res.set('Referrer-Policy', 'same-origin');
+  res.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+  next();
+});
+
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.size > 0) return ALLOWED_ORIGINS.has(String(origin).replace(/\/+$/, ''));
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+// Block cross-site form posts to the API (extra guard on top of SameSite cookies).
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.path.startsWith('/api') && !originAllowed(req)) {
+    return res.status(403).json({ error: 'This request came from a different site.' });
+  }
+  return next();
+});
+
+// Small fixed-window rate limiter for login, sign-up, and tracker uploads.
+function createRateLimiter({ windowMs, max }) {
+  const buckets = new Map();
+  return {
+    check(key) {
+      const now = Date.now();
+      const current = buckets.get(key);
+      if (!current || current.resetAt <= now) {
+        if (buckets.size > 10_000) {
+          for (const [bucketKey, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(bucketKey);
+        }
+        buckets.set(key, { count: 1, resetAt: now + windowMs });
+        return true;
+      }
+      if (current.count >= max) return false;
+      current.count += 1;
+      return true;
+    },
+    reset() {
+      buckets.clear();
+    },
+  };
+}
+
+const loginLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
+const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30 });
+const trackerLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 180 });
 
 /* ----------------------------- helpers ------------------------------- */
 
@@ -96,6 +162,7 @@ function publicUser(row) {
     username: row.username,
     displayName: row.display_name,
     avatar: row.avatar ?? null,
+    hideFromCompare: Boolean(row.hide_from_compare),
   };
 }
 
@@ -143,6 +210,9 @@ function sessionTokenFor(res, userId) {
 /* ------------------------------- auth -------------------------------- */
 
 app.post('/api/auth/register', (req, res) => {
+  if (!registerLimiter.check(`register:${req.ip || 'unknown'}`)) {
+    return res.status(429).json({ error: 'Too many sign-up tries. Please wait a bit and try again.' });
+  }
   const username = cleanText(req.body?.username, 20).toLowerCase();
   const displayName = cleanText(req.body?.displayName, 32);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -169,6 +239,9 @@ app.post('/api/auth/register', (req, res) => {
 app.post('/api/auth/login', (req, res) => {
   const username = cleanText(req.body?.username, 40).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!loginLimiter.check(`login:${req.ip || 'unknown'}:${username}`)) {
+    return res.status(429).json({ error: 'Too many sign-in tries. Please wait 10 minutes and try again.' });
+  }
   const user = username ? store.getUserByUsername(username) : null;
 
   if (!user || !verifyPassword(password, user.password_hash)) {
@@ -187,6 +260,21 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ user: req.user });
+});
+
+app.get('/api/health', (req, res) => {
+  let dbOk = true;
+  try {
+    store.db.prepare('SELECT 1 AS ok').get();
+  } catch {
+    dbOk = false;
+  }
+  res.status(dbOk ? 200 : 503).json({
+    ok: dbOk,
+    service: 'wthme',
+    time: new Date().toISOString(),
+    uptimeSeconds: Math.round(process.uptime()),
+  });
 });
 
 /* --------------------------- Google / GitHub sign-in ------------------ */
@@ -463,7 +551,15 @@ app.patch('/api/profile', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'That username is already taken.' });
   }
 
-  const updated = publicUser(store.updateUserProfile(req.user.id, { username, displayName, avatar }));
+  if (req.body?.hideFromCompare !== undefined && typeof req.body.hideFromCompare !== 'boolean') {
+    return res.status(400).json({ error: 'Send hideFromCompare as true or false.' });
+  }
+
+  store.updateUserProfile(req.user.id, { username, displayName, avatar });
+  if (req.body?.hideFromCompare !== undefined) {
+    store.setUserPrivacy(req.user.id, { hideFromCompare: req.body.hideFromCompare });
+  }
+  const updated = publicUser(store.getUserById(req.user.id));
   updateConnectedProfile(updated);
   return res.json({ user: updated });
 });
@@ -494,12 +590,24 @@ app.post('/api/tasks', requireAuth, (req, res) => {
 app.patch('/api/tasks/:id', requireAuth, (req, res) => {
   const taskId = Number(req.params.id);
   if (!Number.isInteger(taskId) || taskId < 1) return res.status(404).json({ error: 'Task not found.' });
-  if (typeof req.body?.done !== 'boolean') {
+  const existing = store.getTask(req.user.id, taskId);
+  if (!existing) return res.status(404).json({ error: 'Task not found.' });
+
+  const wantsDone = req.body?.done !== undefined;
+  const wantsTitle = req.body?.title !== undefined;
+  if (!wantsDone && !wantsTitle) {
+    return res.status(400).json({ error: 'Send a new title, or done as true or false.' });
+  }
+  if (wantsDone && typeof req.body.done !== 'boolean') {
     return res.status(400).json({ error: 'Send done as true or false.' });
   }
-  if (!store.getTask(req.user.id, taskId)) return res.status(404).json({ error: 'Task not found.' });
+  if (wantsTitle) {
+    const title = cleanText(req.body.title, 120);
+    if (!title) return res.status(400).json({ error: 'Please enter a task.' });
+    store.updateTaskTitle(req.user.id, taskId, title);
+  }
 
-  const task = store.setTaskDone(req.user.id, taskId, req.body.done);
+  const task = wantsDone ? store.setTaskDone(req.user.id, taskId, req.body.done) : store.getTask(req.user.id, taskId);
   return res.json({ task, dashboard: store.getDashboard(req.user.id) });
 });
 
@@ -639,37 +747,38 @@ app.post('/api/activity', requireAuth, (req, res) => {
   return res.status(201).json({ entry });
 });
 
+const IMMUTABLE_TIME_FIELDS = [
+  'minutes',
+  'seconds',
+  'day',
+  'source',
+  'startedAt',
+  'endedAt',
+  'startTime',
+  'endTime',
+];
+
+// Users can edit the tool, website, type, and topic. The recorded time and day stay fixed.
 app.patch('/api/activity/:id', requireAuth, (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'Entry not found.' });
 
+  for (const field of IMMUTABLE_TIME_FIELDS) {
+    if (req.body?.[field] !== undefined) {
+      return res
+        .status(400)
+        .json({ error: 'Recorded time cannot be changed. Delete the entry and add it again.' });
+    }
+  }
+
   const kind = store.ACTIVITY_KINDS.includes(req.body?.kind) ? req.body.kind : 'other';
   const name = cleanText(req.body?.name, 40);
   const topic = cleanText(req.body?.topic, 120);
-  const minutes = Number(req.body?.minutes);
 
   if (!name) return res.status(400).json({ error: 'Please enter the tool or website name.' });
   if (!topic) return res.status(400).json({ error: 'Please say what you learned.' });
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 12 * 60) {
-    return res.status(400).json({ error: 'Enter a time between 1 minute and 12 hours.' });
-  }
 
-  const today = store.dayKey();
-  let day = today;
-  if (req.body?.day != null && req.body.day !== '') {
-    const parsed = cleanDay(req.body.day);
-    if (!parsed) return res.status(400).json({ error: 'Please pick a valid day.' });
-    if (parsed > today) return res.status(400).json({ error: 'You cannot log time for a future day.' });
-    day = parsed;
-  }
-
-  const entry = store.updateActivity(req.user.id, id, {
-    kind,
-    name,
-    topic,
-    seconds: minutes * 60,
-    day,
-  });
+  const entry = store.updateActivity(req.user.id, id, { kind, name, topic });
   if (!entry) return res.status(404).json({ error: 'Entry not found.' });
   return res.json({ entry });
 });
@@ -693,10 +802,11 @@ app.get('/api/share', requireAuth, (req, res) => {
 });
 
 app.post('/api/share', requireAuth, (req, res) => {
-  // Turning sharing on also makes sure a tracker token exists for the browser helper.
+  // Turning sharing on also makes sure a tracker token exists for the helpers.
+  // The plain-text token is returned only when it is created here.
   const token = store.ensureShareToken(req.user.id);
   const trackerToken = store.ensureTrackerToken(req.user.id);
-  return res.json({ shareToken: token, trackerToken });
+  return res.json({ shareToken: token, trackerToken, trackerTokenSet: true });
 });
 
 app.delete('/api/share', requireAuth, (req, res) => {
@@ -705,8 +815,23 @@ app.delete('/api/share', requireAuth, (req, res) => {
 });
 
 app.post('/api/tracker/token', requireAuth, (req, res) => {
-  res.json({ trackerToken: store.rotateTrackerToken(req.user.id) });
+  if (req.body?.revoke === true) {
+    store.revokeTrackerToken(req.user.id);
+    return res.json({ trackerToken: null, trackerTokenSet: false });
+  }
+  return res.json({ trackerToken: store.rotateTrackerToken(req.user.id), trackerTokenSet: true });
 });
+
+app.delete('/api/tracker/token', requireAuth, (req, res) => {
+  store.revokeTrackerToken(req.user.id);
+  return res.json({ ok: true, trackerTokenSet: false });
+});
+
+function cleanTrackerKey(value) {
+  if (typeof value !== 'string') return '';
+  const key = value.trim();
+  return /^[A-Za-z0-9_.:-]{8,80}$/.test(key) ? key : '';
+}
 
 app.post('/api/tracker/activity', (req, res) => {
   const header = String(req.headers.authorization || '');
@@ -717,52 +842,144 @@ app.post('/api/tracker/activity', (req, res) => {
       : '';
   const user = store.getUserByTrackerToken(token);
   if (!user) return res.status(401).json({ error: 'Tracker token is not correct.' });
+  if (!trackerLimiter.check(`tracker:${user.id}`)) {
+    return res.status(429).json({ error: 'Too many tracker updates. Please wait a minute.' });
+  }
 
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 100) : [];
-  if (entries.length === 0) return res.json({ saved: 0 });
+  if (entries.length === 0) return res.json({ saved: 0, skipped: 0 });
 
-  const now = new Date();
+  const nowMs = Date.now();
+  const earliestMs = nowMs - 24 * 60 * 60 * 1000;
   let saved = 0;
+  let skipped = 0;
+  let requestSeconds = 0;
+
   for (const item of entries) {
     // Browser helper format: { site, topic }. PC tracker format: { kind, name, topic }.
     const usesSite = typeof item?.site === 'string' && item.site.length > 0;
     let name;
     let kind;
+    let source;
     if (usesSite) {
       name = cleanText(item.site, 80).replace(/^www\./i, '').toLowerCase();
-      if (!name || !/^[a-z0-9.-]+$/.test(name)) continue;
+      if (!name || !/^[a-z0-9.-]+$/.test(name)) {
+        skipped += 1;
+        continue;
+      }
       kind = 'website';
+      source = 'extension';
     } else {
       name = cleanText(item?.name, 40);
-      if (!name) continue;
+      if (!name) {
+        skipped += 1;
+        continue;
+      }
       kind = store.ACTIVITY_KINDS.includes(item?.kind) ? item.kind : 'tool';
+      source = item?.source === 'extension' ? 'extension' : 'pc';
     }
 
-    const seconds = Math.round(Number(item?.seconds));
-    if (!Number.isFinite(seconds) || seconds < 5 || seconds > 6 * 60 * 60) continue;
+    let rawSeconds = Math.round(Number(item?.seconds));
+    if (!Number.isFinite(rawSeconds) || rawSeconds < 5 || rawSeconds > 6 * 60 * 60) {
+      skipped += 1;
+      continue;
+    }
 
-    const title = cleanText(item?.topic ?? item?.title, 120) || name;
-    let when = now;
+    // Work out the time window. Only accept starts from the last 24 hours.
+    let startMs = nowMs - rawSeconds * 1000;
+    let endMs = nowMs;
     if (item?.startedAt) {
-      const parsed = new Date(item.startedAt);
-      if (!Number.isNaN(parsed.getTime())) {
-        const limit = now.getTime() + 60_000;
-        const earliest = now.getTime() - 24 * 60 * 60 * 1000;
-        if (parsed.getTime() <= limit && parsed.getTime() >= earliest) when = parsed;
+      const parsed = new Date(item.startedAt).getTime();
+      if (Number.isFinite(parsed) && parsed <= nowMs + 60_000 && parsed >= earliestMs) {
+        startMs = parsed;
+        endMs = parsed + rawSeconds * 1000;
       }
     }
 
-    store.createActivity(user.id, {
+    const idKey = cleanTrackerKey(item?.id ?? item?.idempotencyKey);
+    if (idKey && store.trackerIdExists(user.id, idKey)) {
+      skipped += 1;
+      continue;
+    }
+
+    if (source === 'extension') {
+      // Browser-extension time has priority. Remove overlapping PC-tracker browser time.
+      store.trimPcTrackerOverlap(user.id, startMs, endMs);
+    } else {
+      // PC tracker: drop time that was already counted (retries, double reports, extension time).
+      const overlap = store.trackerOverlapSeconds(user.id, startMs, endMs);
+      if (overlap > 0) {
+        rawSeconds -= overlap;
+        if (rawSeconds < 5) {
+          skipped += 1;
+          continue;
+        }
+        startMs = endMs - rawSeconds * 1000;
+      }
+    }
+
+    if (requestSeconds + rawSeconds > 24 * 60 * 60) {
+      skipped += 1;
+      continue;
+    }
+
+    const entry = store.createActivity(user.id, {
       kind,
       name,
-      topic: title,
-      seconds,
-      day: store.dayKey(when),
+      topic: cleanText(item?.topic ?? item?.title, 120) || name,
+      seconds: rawSeconds,
+      day: store.dayKey(new Date(startMs)),
       source: 'tracker',
     });
+    store.recordTrackerEvent({
+      userId: user.id,
+      activityId: entry.id,
+      source,
+      name,
+      startedAt: startMs,
+      endedAt: startMs + rawSeconds * 1000,
+      seconds: rawSeconds,
+      idKey,
+    });
+    requestSeconds += rawSeconds;
     saved += 1;
   }
-  return res.json({ saved });
+  return res.json({ saved, skipped });
+});
+
+/* ----------------------------- voice config -------------------------- */
+
+function voiceIceServers(user) {
+  const servers = [];
+  const stunUrls = String(
+    process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302',
+  )
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (stunUrls.length > 0) servers.push({ urls: stunUrls });
+
+  const turnUrls = String(process.env.TURN_URL || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (turnUrls.length > 0) {
+    const secret = process.env.TURN_SECRET || '';
+    const ttl = Math.min(86_400, Math.max(60, Number(process.env.TURN_TTL_SECONDS) || 3600));
+    if (secret) {
+      // Short-lived TURN credentials (coturn REST API style).
+      const username = `${Math.floor(Date.now() / 1000) + ttl}:${user.id}`;
+      const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+      servers.push({ urls: turnUrls, username, credential });
+    } else if (process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+      servers.push({ urls: turnUrls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+    }
+  }
+  return servers;
+}
+
+app.get('/api/voice/config', requireAuth, (req, res) => {
+  res.json({ iceServers: voiceIceServers(req.user) });
 });
 
 app.get('/api/public/share/:token', (req, res) => {
@@ -813,6 +1030,7 @@ function publicMember(client, roomId) {
   return {
     ...publicPeer(client),
     voice: client.callKey === `room:${roomId}`,
+    speaking: Boolean(client.speaking),
     status: client.status,
   };
 }
@@ -846,10 +1064,14 @@ function broadcastCalls() {
 }
 
 function broadcastPresence() {
-  const users = store.getDirectoryUsers().map((user) => ({
-    ...user,
-    online: clientsByUser.has(user.userId),
-  }));
+  const users = store.getDirectoryUsers().map((user) => {
+    const connected = clientsByUser.get(user.userId);
+    return {
+      ...user,
+      online: Boolean(connected),
+      status: connected ? connected.status : { kind: 'idle', endsAt: null, taskTitle: null },
+    };
+  });
   for (const client of clientsByUser.values()) send(client.ws, { type: 'presence', users });
 }
 
@@ -880,6 +1102,7 @@ function leaveCall(client) {
   const key = client.callKey;
   if (key == null) return;
   client.callKey = null;
+  client.speaking = false;
 
   const presence = callPresence.get(key);
   if (!presence) return;
@@ -1062,6 +1285,23 @@ function handleMessage(client, raw) {
       return;
     }
 
+    case 'voice.speaking': {
+      if (client.callKey == null) return;
+      const speaking = Boolean(msg.speaking);
+      if (client.speaking === speaking) return;
+      client.speaking = speaking;
+      const presence = callPresence.get(client.callKey);
+      if (presence) {
+        for (const other of presence.values()) {
+          if (other.userId !== client.userId) {
+            send(other.ws, { type: 'voice.speaking', userId: client.userId, speaking });
+          }
+        }
+      }
+      if (client.roomId != null) broadcastRoomState(client.roomId);
+      return;
+    }
+
     case 'call.decline': {
       const caller = clientsByUser.get(Number(msg.fromUserId));
       if (caller) {
@@ -1090,6 +1330,7 @@ function handleMessage(client, raw) {
       const taskTitle = typeof msg.taskTitle === 'string' ? cleanText(msg.taskTitle, 80) || null : null;
       client.status = { kind, endsAt, taskTitle };
       if (client.roomId != null) broadcastRoomState(client.roomId);
+      broadcastPresence();
       return;
     }
 
@@ -1141,6 +1382,7 @@ wss.on('connection', (ws, _req, user) => {
     avatar: user.avatar,
     roomId: null,
     callKey: null,
+    speaking: false,
     status: idleStatus(),
     closed: false,
   };
@@ -1179,6 +1421,11 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
   if (pathname !== '/ws') {
+    socket.destroy();
+    return;
+  }
+  if (!originAllowed(req)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }

@@ -8,7 +8,12 @@ type AuthContextValue = {
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
   register: (username: string, displayName: string, password: string) => Promise<void>;
-  updateProfile: (input: { username: string; displayName: string; avatar: string | null }) => Promise<void>;
+  updateProfile: (input: {
+    username: string;
+    displayName: string;
+    avatar: string | null;
+    hideFromCompare?: boolean;
+  }) => Promise<void>;
   logout: () => Promise<void>;
 };
 
@@ -47,7 +52,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateProfile = useCallback(
-    async (input: { username: string; displayName: string; avatar: string | null }) => {
+    async (input: {
+      username: string;
+      displayName: string;
+      avatar: string | null;
+      hideFromCompare?: boolean;
+    }) => {
       const result = await api.updateProfile(input);
       setUser(result.user);
     },

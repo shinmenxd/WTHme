@@ -80,7 +80,12 @@ export const api = {
 
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
 
-  updateProfile: (input: { username: string; displayName: string; avatar: string | null }) =>
+  updateProfile: (input: {
+    username: string;
+    displayName: string;
+    avatar: string | null;
+    hideFromCompare?: boolean;
+  }) =>
     request<{ user: User }>('/api/profile', {
       method: 'PATCH',
       body: JSON.stringify(input),
@@ -103,6 +108,12 @@ export const api = {
     request<{ task: Task; dashboard: Dashboard }>(`/api/tasks/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ done }),
+    }),
+
+  renameTask: (id: number, title: string) =>
+    request<{ task: Task; dashboard: Dashboard }>(`/api/tasks/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
     }),
 
   deleteTask: (id: number) =>
@@ -148,10 +159,8 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  updateActivity: (
-    id: number,
-    input: { kind: ActivityKind; name: string; topic: string; minutes: number; day?: string },
-  ) =>
+  /** Only metadata can change. Recorded time and day are fixed after creation. */
+  updateActivity: (id: number, input: { kind: ActivityKind; name: string; topic: string }) =>
     request<{ entry: ActivityEntry }>(`/api/activity/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
@@ -166,12 +175,22 @@ export const api = {
   shareInfo: () => request<ShareInfo>('/api/share'),
 
   enableShare: () =>
-    request<{ shareToken: string; trackerToken: string }>('/api/share', { method: 'POST' }),
+    request<{ shareToken: string; trackerToken: string | null; trackerTokenSet: boolean }>(
+      '/api/share',
+      { method: 'POST' },
+    ),
 
   disableShare: () => request<{ ok: true }>('/api/share', { method: 'DELETE' }),
 
   rotateTrackerToken: () =>
-    request<{ trackerToken: string }>('/api/tracker/token', { method: 'POST' }),
+    request<{ trackerToken: string; trackerTokenSet: boolean }>('/api/tracker/token', {
+      method: 'POST',
+    }),
+
+  revokeTrackerToken: () =>
+    request<{ ok: true; trackerTokenSet: boolean }>('/api/tracker/token', { method: 'DELETE' }),
+
+  voiceConfig: () => request<{ iceServers: RTCIceServer[] }>('/api/voice/config'),
 
   publicShare: (token: string) =>
     request<PublicShareData>(`/api/public/share/${encodeURIComponent(token)}`),

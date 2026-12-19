@@ -7,3 +7,13 @@ data/
 !.env.example
 pc-tracker/config.json
 .cloud-attachments/
+
+# Playwright
+test-results/
+playwright-report/
+
+# PC tracker local state
+pc-tracker/queue.json
+pc-tracker/pause.flag
+pc-tracker/exclude.txt
+pc-tracker/start-tracker.log
