@@ -3,6 +3,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_TIMEZONE,
+  dayKey as localDayKey,
+  dayKeyInTimeZone,
+  isValidTimeZone,
+  shiftDayKey,
+  weekStartKeyOfDay,
+} from './time.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR
@@ -29,6 +37,15 @@ db.exec(`
     tracker_token TEXT,
     tracker_token_hash TEXT,
     hide_from_compare INTEGER NOT NULL DEFAULT 0,
+    timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    email_verify_token_hash TEXT,
+    email_verify_expires_at INTEGER,
+    password_reset_token_hash TEXT,
+    password_reset_expires_at INTEGER,
+    role TEXT NOT NULL DEFAULT 'user',
+    suspended_until TEXT,
+    suspended_reason TEXT,
     created_at TEXT NOT NULL
   );
 
@@ -48,7 +65,11 @@ db.exec(`
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    public_id TEXT,
+    user_agent TEXT,
+    ip TEXT,
+    last_seen_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS tasks (
@@ -68,31 +89,105 @@ db.exec(`
     duration_minutes INTEGER NOT NULL,
     duration_seconds INTEGER NOT NULL DEFAULT 1500,
     ended_at TEXT NOT NULL,
-    day TEXT NOT NULL
+    day TEXT NOT NULL,
+    idem_key TEXT,
+    room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL
   );
 
   CREATE TABLE IF NOT EXISTS rooms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'public',
+    owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    timer_status TEXT NOT NULL DEFAULT 'idle',
+    timer_phase TEXT NOT NULL DEFAULT 'focus',
+    timer_duration_seconds INTEGER NOT NULL DEFAULT 1500,
+    timer_elapsed_ms INTEGER NOT NULL DEFAULT 0,
+    timer_started_at INTEGER,
+    timer_run_id TEXT,
+    timer_round INTEGER NOT NULL DEFAULT 0,
+    focus_seconds INTEGER NOT NULL DEFAULT 1500,
+    short_break_seconds INTEGER NOT NULL DEFAULT 300,
+    long_break_seconds INTEGER NOT NULL DEFAULT 900,
+    long_break_every INTEGER NOT NULL DEFAULT 4,
+    timer_updated_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS room_members (
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member',
+    joined_at TEXT NOT NULL,
+    banned INTEGER NOT NULL DEFAULT 0,
+    banned_at TEXT,
+    banned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    ban_reason TEXT,
+    PRIMARY KEY (room_id, user_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS room_invites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    expires_at INTEGER,
+    max_uses INTEGER,
+    uses INTEGER NOT NULL DEFAULT 0,
+    revoked_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS room_timer_participants (
+    run_id TEXT NOT NULL,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, user_id)
   );
 
   CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     recipient_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE,
     body TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by INTEGER REFERENCES users(id) ON DELETE SET NULL
   );
 
-  CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id);
-  CREATE INDEX IF NOT EXISTS idx_focus_user_day ON focus_sessions(user_id, day);
-  CREATE INDEX IF NOT EXISTS idx_focus_task ON focus_sessions(task_id);
-  CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
-  CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(recipient_id, id);
-  CREATE INDEX IF NOT EXISTS idx_messages_dm ON messages(sender_id, recipient_id, id);
-  CREATE INDEX IF NOT EXISTS idx_activities_user_day ON activities(user_id, day);
+  CREATE TABLE IF NOT EXISTS user_blocks (
+    blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (blocker_id, blocked_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    details TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolution TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS moderation_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL
+  );
 
   CREATE TABLE IF NOT EXISTS tracker_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,35 +201,95 @@ db.exec(`
     id_key TEXT,
     created_at TEXT NOT NULL
   );
-
-  CREATE INDEX IF NOT EXISTS idx_tracker_events_user_time ON tracker_events(user_id, started_at, ended_at);
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_tracker_events_idem ON tracker_events(user_id, id_key) WHERE id_key IS NOT NULL;
-
-  -- Recorded learning time cannot be changed after it is saved. Wrong time = delete and add again.
-  CREATE TRIGGER IF NOT EXISTS activities_time_immutable
-  BEFORE UPDATE OF seconds, day, source, user_id, created_at ON activities
-  BEGIN
-    SELECT RAISE(ABORT, 'Recorded time cannot be changed.');
-  END;
 `);
 
+// Indexes that depend on columns added by the forward migrations below are
+// created after those migrations run.
+
 // Small, forward-only migrations for databases made by older builds.
-const userColumns = db.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
-if (!userColumns.includes('avatar')) db.exec('ALTER TABLE users ADD COLUMN avatar TEXT');
-if (!userColumns.includes('email')) db.exec('ALTER TABLE users ADD COLUMN email TEXT');
-if (!userColumns.includes('google_id')) db.exec('ALTER TABLE users ADD COLUMN google_id TEXT');
-if (!userColumns.includes('github_id')) db.exec('ALTER TABLE users ADD COLUMN github_id TEXT');
-if (!userColumns.includes('share_token')) db.exec('ALTER TABLE users ADD COLUMN share_token TEXT');
-if (!userColumns.includes('tracker_token')) db.exec('ALTER TABLE users ADD COLUMN tracker_token TEXT');
-if (!userColumns.includes('tracker_token_hash')) db.exec('ALTER TABLE users ADD COLUMN tracker_token_hash TEXT');
-if (!userColumns.includes('hide_from_compare')) {
-  db.exec('ALTER TABLE users ADD COLUMN hide_from_compare INTEGER NOT NULL DEFAULT 0');
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((item) => item.name);
+  if (!columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
+
+ensureColumn('users', 'avatar', 'TEXT');
+ensureColumn('users', 'email', 'TEXT');
+ensureColumn('users', 'google_id', 'TEXT');
+ensureColumn('users', 'github_id', 'TEXT');
+ensureColumn('users', 'share_token', 'TEXT');
+ensureColumn('users', 'tracker_token', 'TEXT');
+ensureColumn('users', 'tracker_token_hash', 'TEXT');
+ensureColumn('users', 'hide_from_compare', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'timezone', "TEXT NOT NULL DEFAULT 'Asia/Kolkata'");
+ensureColumn('users', 'email_verified', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'email_verify_token_hash', 'TEXT');
+ensureColumn('users', 'email_verify_expires_at', 'INTEGER');
+ensureColumn('users', 'password_reset_token_hash', 'TEXT');
+ensureColumn('users', 'password_reset_expires_at', 'INTEGER');
+ensureColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user'");
+ensureColumn('users', 'suspended_until', 'TEXT');
+ensureColumn('users', 'suspended_reason', 'TEXT');
+
+ensureColumn('sessions', 'public_id', 'TEXT');
+ensureColumn('sessions', 'user_agent', 'TEXT');
+ensureColumn('sessions', 'ip', 'TEXT');
+ensureColumn('sessions', 'last_seen_at', 'TEXT');
+
+ensureColumn('focus_sessions', 'duration_seconds', 'INTEGER NOT NULL DEFAULT 1500');
+ensureColumn('focus_sessions', 'idem_key', 'TEXT');
+ensureColumn('focus_sessions', 'room_id', 'INTEGER REFERENCES rooms(id) ON DELETE SET NULL');
+
+ensureColumn('rooms', 'visibility', "TEXT NOT NULL DEFAULT 'public'");
+ensureColumn('rooms', 'owner_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+ensureColumn('rooms', 'timer_status', "TEXT NOT NULL DEFAULT 'idle'");
+ensureColumn('rooms', 'timer_phase', "TEXT NOT NULL DEFAULT 'focus'");
+ensureColumn('rooms', 'timer_duration_seconds', 'INTEGER NOT NULL DEFAULT 1500');
+ensureColumn('rooms', 'timer_elapsed_ms', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('rooms', 'timer_started_at', 'INTEGER');
+ensureColumn('rooms', 'timer_run_id', 'TEXT');
+ensureColumn('rooms', 'timer_round', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('rooms', 'focus_seconds', 'INTEGER NOT NULL DEFAULT 1500');
+ensureColumn('rooms', 'short_break_seconds', 'INTEGER NOT NULL DEFAULT 300');
+ensureColumn('rooms', 'long_break_seconds', 'INTEGER NOT NULL DEFAULT 900');
+ensureColumn('rooms', 'long_break_every', 'INTEGER NOT NULL DEFAULT 4');
+ensureColumn('rooms', 'timer_updated_at', 'INTEGER');
+
+ensureColumn('messages', 'room_id', 'INTEGER REFERENCES rooms(id) ON DELETE CASCADE');
+ensureColumn('messages', 'deleted_at', 'TEXT');
+ensureColumn('messages', 'deleted_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_github_id ON users(github_id) WHERE github_id IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_tracker_token_hash ON users(tracker_token_hash) WHERE tracker_token_hash IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_verify ON users(email_verify_token_hash) WHERE email_verify_token_hash IS NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_password_reset ON users(password_reset_token_hash) WHERE password_reset_token_hash IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id);
+  CREATE INDEX IF NOT EXISTS idx_focus_user_day ON focus_sessions(user_id, day);
+  CREATE INDEX IF NOT EXISTS idx_focus_task ON focus_sessions(task_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_focus_idem ON focus_sessions(user_id, idem_key) WHERE idem_key IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+  CREATE INDEX IF NOT EXISTS idx_sessions_public ON sessions(public_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(recipient_id, id);
+  CREATE INDEX IF NOT EXISTS idx_messages_dm ON messages(sender_id, recipient_id, id);
+  CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, id);
+  CREATE INDEX IF NOT EXISTS idx_activities_user_day ON activities(user_id, day);
+  CREATE INDEX IF NOT EXISTS idx_tracker_events_user_time ON tracker_events(user_id, started_at, ended_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_tracker_events_idem ON tracker_events(user_id, id_key) WHERE id_key IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_room_members_user ON room_members(user_id);
+  CREATE INDEX IF NOT EXISTS idx_room_invites_room ON room_invites(room_id);
+  CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON user_blocks(blocked_id);
+  CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, id);
+`);
+
+// Recorded learning time cannot be changed after it is saved. Wrong time = delete and add again.
+db.exec(`
+  CREATE TRIGGER IF NOT EXISTS activities_time_immutable
+  BEFORE UPDATE OF seconds, day, source, user_id, created_at ON activities
+  BEGIN
+    SELECT RAISE(ABORT, 'Recorded time cannot be changed.');
+  END;
 `);
 
 // Older builds stored tracker tokens as plain text. Move them to SHA-256 hashes.
@@ -151,9 +306,15 @@ for (const row of legacyTrackerTokens) {
   db.prepare('UPDATE users SET tracker_token = NULL WHERE id = ?').run(row.id);
 }
 
-const focusColumns = db.prepare('PRAGMA table_info(focus_sessions)').all().map((column) => column.name);
-if (!focusColumns.includes('duration_seconds')) {
-  db.exec('ALTER TABLE focus_sessions ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 1500');
+// Backfill public ids for legacy sessions so device lists can address them.
+const legacySessions = db
+  .prepare('SELECT token_hash FROM sessions WHERE public_id IS NULL')
+  .all();
+for (const row of legacySessions) {
+  db.prepare('UPDATE sessions SET public_id = ? WHERE token_hash = ?').run(
+    crypto.randomBytes(8).toString('hex'),
+    row.token_hash,
+  );
 }
 
 // A real, ready-to-use room so a new group always has somewhere to meet.
@@ -165,11 +326,48 @@ if (Number(roomCount.count) === 0) {
   );
 }
 
-export function dayKey(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+// Existing rooms: give the creator the owner role and a persistent membership.
+const legacyRooms = db
+  .prepare('SELECT id, created_by, owner_id FROM rooms ORDER BY id ASC')
+  .all();
+for (const room of legacyRooms) {
+  const ownerId = room.owner_id ?? room.created_by ?? null;
+  if (ownerId != null) {
+    if (room.owner_id == null) {
+      db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(ownerId, room.id);
+    }
+    const member = db
+      .prepare('SELECT role FROM room_members WHERE room_id = ? AND user_id = ?')
+      .get(room.id, ownerId);
+    if (!member) {
+      db.prepare(
+        "INSERT INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
+      ).run(room.id, ownerId, new Date().toISOString());
+    } else if (member.role !== 'owner') {
+      db.prepare("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?").run(
+        room.id,
+        ownerId,
+      );
+    }
+  }
+}
+
+// Migrate legacy "Everyone" group messages into the public Study Hall room so
+// no message is silently deleted. DM messages keep recipient_id and stay private.
+const legacyGlobalMessages = db
+  .prepare('SELECT COUNT(*) AS count FROM messages WHERE recipient_id IS NULL AND room_id IS NULL')
+  .get();
+if (Number(legacyGlobalMessages.count) > 0) {
+  const firstRoom = db.prepare('SELECT id FROM rooms ORDER BY id ASC LIMIT 1').get();
+  if (firstRoom) {
+    db.prepare(
+      'UPDATE messages SET room_id = ? WHERE recipient_id IS NULL AND room_id IS NULL',
+    ).run(firstRoom.id);
+  }
+}
+
+export function dayKey(date = new Date(), timeZone = null) {
+  return timeZone ? dayKeyInTimeZone(date, timeZone) : localDayKey(date);
 }
 
 function sha256Hex(value) {
@@ -182,17 +380,19 @@ function shiftDays(date, amount) {
   return next;
 }
 
-function weekStartKey(now = new Date()) {
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const daysSinceMonday = (start.getDay() + 6) % 7;
-  start.setDate(start.getDate() - daysSinceMonday);
-  return dayKey(start);
+function userTimeZone(userId) {
+  const row = db.prepare('SELECT timezone FROM users WHERE id = ?').get(userId);
+  return normalizeTimeZone(row?.timezone) || DEFAULT_TIMEZONE;
+}
+
+function normalizeTimeZone(value) {
+  return isValidTimeZone(value) ? value : null;
 }
 
 /* ------------------------------- users ------------------------------- */
 
 const USER_SELECT =
-  'SELECT id, username, display_name, password_hash, avatar, email, google_id, github_id, share_token, tracker_token_hash, hide_from_compare, created_at FROM users';
+  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, share_token, tracker_token_hash, hide_from_compare, timezone, role, suspended_until, suspended_reason, created_at FROM users';
 
 export function getUserById(id) {
   return db.prepare(`${USER_SELECT} WHERE id = ?`).get(id);
@@ -211,19 +411,22 @@ export function getUserByOAuth(provider, providerId) {
   return db.prepare(`${USER_SELECT} WHERE ${column} = ?`).get(String(providerId));
 }
 
-export function createOAuthUser({ username, displayName, email, provider, providerId, avatar }) {
+export function createOAuthUser({ username, displayName, email, emailVerified = false, provider, providerId, avatar, timezone }) {
   const column = provider === 'google' ? 'google_id' : 'github_id';
+  const tz = normalizeTimeZone(timezone) || DEFAULT_TIMEZONE;
   const info = db
     .prepare(
-      `INSERT INTO users (username, display_name, password_hash, avatar, email, ${column}, created_at)
-       VALUES (?, ?, '', ?, ?, ?, ?)`,
+      `INSERT INTO users (username, display_name, password_hash, avatar, email, email_verified, ${column}, timezone, created_at)
+       VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       username,
       displayName,
       avatar ?? null,
       email ?? null,
+      email && emailVerified ? 1 : 0,
       String(providerId),
+      tz,
       new Date().toISOString(),
     );
   return getUserById(Number(info.lastInsertRowid));
@@ -231,30 +434,47 @@ export function createOAuthUser({ username, displayName, email, provider, provid
 
 export function linkOAuth(userId, provider, providerId, email, avatar) {
   const column = provider === 'google' ? 'google_id' : 'github_id';
+  // Only fill an email when the account has none yet, or mark it verified when it matches.
+  if (email) {
+    const existing = db.prepare('SELECT email FROM users WHERE id = ?').get(userId);
+    if (existing && !existing.email) {
+      db.prepare(
+        `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1 WHERE id = ?`,
+      ).run(String(providerId), avatar ?? null, email, userId);
+      return getUserById(userId);
+    }
+  }
   db.prepare(
-    `UPDATE users
-     SET ${column} = ?, avatar = COALESCE(avatar, ?), email = COALESCE(email, ?)
-     WHERE id = ?`,
-  ).run(String(providerId), avatar ?? null, email ?? null, userId);
+    `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?) WHERE id = ?`,
+  ).run(String(providerId), avatar ?? null, userId);
   return getUserById(userId);
 }
 
-export function createUser({ username, displayName, passwordHash }) {
+export function createUser({ username, displayName, passwordHash, email = null, emailVerified = false, timezone = null }) {
+  const tz = normalizeTimeZone(timezone) || DEFAULT_TIMEZONE;
   const info = db
     .prepare(
-      'INSERT INTO users (username, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)',
+      `INSERT INTO users (username, display_name, password_hash, email, email_verified, timezone, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(username, displayName, passwordHash, new Date().toISOString());
+    .run(
+      username,
+      displayName,
+      passwordHash,
+      email ?? null,
+      email && emailVerified ? 1 : 0,
+      tz,
+      new Date().toISOString(),
+    );
   return getUserById(Number(info.lastInsertRowid));
 }
 
-export function updateUserProfile(userId, { username, displayName, avatar }) {
-  db.prepare('UPDATE users SET username = ?, display_name = ?, avatar = ? WHERE id = ?').run(
-    username,
-    displayName,
-    avatar,
-    userId,
-  );
+export function updateUserProfile(userId, { username, displayName, avatar, timezone }) {
+  const current = getUserById(userId);
+  const tz = timezone !== undefined ? normalizeTimeZone(timezone) || current.timezone : current.timezone;
+  db.prepare(
+    'UPDATE users SET username = ?, display_name = ?, avatar = ?, timezone = ? WHERE id = ?',
+  ).run(username, displayName, avatar, tz, userId);
   return getUserById(userId);
 }
 
@@ -264,6 +484,96 @@ export function setUserPrivacy(userId, { hideFromCompare }) {
     userId,
   );
   return getUserById(userId);
+}
+
+export function setUserTimezone(userId, timezone) {
+  const tz = normalizeTimeZone(timezone);
+  if (!tz) return null;
+  db.prepare('UPDATE users SET timezone = ? WHERE id = ?').run(tz, userId);
+  return getUserById(userId);
+}
+
+export function setUserRole(userId, role) {
+  const safeRole = role === 'admin' ? 'admin' : 'user';
+  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(safeRole, userId);
+  return getUserById(userId);
+}
+
+export function setUserRoleByUsername(username, role) {
+  const user = getUserByUsername(username);
+  if (!user) return null;
+  return setUserRole(user.id, role);
+}
+
+export function suspendUser(userId, untilIso, reason = '') {
+  db.prepare('UPDATE users SET suspended_until = ?, suspended_reason = ? WHERE id = ?').run(
+    untilIso,
+    reason || null,
+    userId,
+  );
+  return getUserById(userId);
+}
+
+export function unsuspendUser(userId) {
+  db.prepare('UPDATE users SET suspended_until = NULL, suspended_reason = NULL WHERE id = ?').run(userId);
+  return getUserById(userId);
+}
+
+export function isSuspended(user, now = Date.now()) {
+  if (!user?.suspended_until) return false;
+  const until = new Date(user.suspended_until).getTime();
+  return Number.isFinite(until) && until > now;
+}
+
+export function setEmailWithVerificationToken(userId, email, tokenHash, expiresAt) {
+  db.prepare(
+    'UPDATE users SET email = ?, email_verified = 0, email_verify_token_hash = ?, email_verify_expires_at = ? WHERE id = ?',
+  ).run(email.toLowerCase(), tokenHash, expiresAt, userId);
+  return getUserById(userId);
+}
+
+export function verifyEmailToken(tokenHash, nowMs = Date.now()) {
+  const row = db
+    .prepare(
+      'SELECT id FROM users WHERE email_verify_token_hash = ? AND email_verify_expires_at > ?',
+    )
+    .get(tokenHash, nowMs);
+  if (!row) return null;
+  db.prepare(
+    'UPDATE users SET email_verified = 1, email_verify_token_hash = NULL, email_verify_expires_at = NULL WHERE id = ?',
+  ).run(row.id);
+  return getUserById(row.id);
+}
+
+export function setPasswordResetToken(userId, tokenHash, expiresAt) {
+  db.prepare(
+    'UPDATE users SET password_reset_token_hash = ?, password_reset_expires_at = ? WHERE id = ?',
+  ).run(tokenHash, expiresAt, userId);
+}
+
+export function findPasswordResetUser(tokenHash, nowMs = Date.now()) {
+  return (
+    db
+      .prepare(
+        'SELECT id FROM users WHERE password_reset_token_hash = ? AND password_reset_expires_at > ?',
+      )
+      .get(tokenHash, nowMs) ?? null
+  );
+}
+
+export function consumePasswordReset(tokenHash, passwordHash, nowMs = Date.now()) {
+  const row = findPasswordResetUser(tokenHash, nowMs);
+  if (!row) return null;
+  db.prepare(
+    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL WHERE id = ?',
+  ).run(passwordHash, row.id);
+  return Number(row.id);
+}
+
+export function updatePasswordHash(userId, passwordHash) {
+  db.prepare(
+    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL WHERE id = ?',
+  ).run(passwordHash, userId);
 }
 
 export function getDirectoryUsers() {
@@ -278,23 +588,81 @@ export function getDirectoryUsers() {
     }));
 }
 
+/** Users the viewer may see: themselves, people in shared rooms, and DM contacts. Blocked pairs are hidden. */
+export function getDirectoryUsersFor(viewerId) {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT u.id, u.username, u.display_name, u.avatar
+       FROM users u
+       WHERE u.id = ?
+          OR EXISTS (
+            SELECT 1 FROM room_members m1
+            JOIN room_members m2 ON m1.room_id = m2.room_id
+            WHERE m1.user_id = ? AND m2.user_id = u.id AND m1.banned = 0 AND m2.banned = 0
+          )
+          OR EXISTS (
+            SELECT 1 FROM messages msg
+            WHERE (msg.sender_id = ? AND msg.recipient_id = u.id)
+               OR (msg.sender_id = u.id AND msg.recipient_id = ?)
+          )
+       ORDER BY u.display_name COLLATE NOCASE ASC, u.id ASC`,
+    )
+    .all(viewerId, viewerId, viewerId, viewerId);
+  const blocked = new Set(
+    db
+      .prepare(
+        'SELECT blocked_id AS id FROM user_blocks WHERE blocker_id = ? UNION SELECT blocker_id AS id FROM user_blocks WHERE blocked_id = ?',
+      )
+      .all(viewerId, viewerId)
+      .map((row) => Number(row.id)),
+  );
+  return rows
+    .filter((row) => Number(row.id) === Number(viewerId) || !blocked.has(Number(row.id)))
+    .map((row) => ({
+      userId: Number(row.id),
+      username: row.username,
+      displayName: row.display_name,
+      avatar: row.avatar ?? null,
+    }));
+}
+
 /* ------------------------------ sessions ----------------------------- */
 
-export function createSession(tokenHash, userId, expiresAt) {
+export function createSession(tokenHash, userId, expiresAt, meta = {}) {
+  const now = new Date().toISOString();
   db.prepare(
-    'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
-  ).run(tokenHash, userId, expiresAt, new Date().toISOString());
+    `INSERT INTO sessions (token_hash, user_id, expires_at, created_at, public_id, user_agent, ip, last_seen_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    tokenHash,
+    userId,
+    expiresAt,
+    now,
+    crypto.randomBytes(8).toString('hex'),
+    meta.userAgent ? String(meta.userAgent).slice(0, 250) : null,
+    meta.ip ? String(meta.ip).slice(0, 80) : null,
+    now,
+  );
 }
 
 export function getUserBySession(tokenHash) {
   return db
     .prepare(
-      `SELECT u.id, u.username, u.display_name, u.avatar, u.hide_from_compare
+      `SELECT u.id, u.username, u.display_name, u.avatar, u.hide_from_compare, u.email, u.email_verified,
+              u.timezone, u.role, u.suspended_until, u.suspended_reason, u.created_at,
+              s.public_id AS session_public_id
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
     .get(tokenHash, Date.now());
+}
+
+export function touchSession(tokenHash) {
+  db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?').run(
+    new Date().toISOString(),
+    tokenHash,
+  );
 }
 
 export function deleteSession(tokenHash) {
@@ -303,6 +671,43 @@ export function deleteSession(tokenHash) {
 
 export function deleteExpiredSessions() {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+}
+
+export function listSessions(userId) {
+  return db
+    .prepare(
+      `SELECT public_id AS id, user_agent, ip, created_at, last_seen_at, expires_at
+       FROM sessions WHERE user_id = ? AND expires_at > ?
+       ORDER BY COALESCE(last_seen_at, created_at) DESC`,
+    )
+    .all(userId, Date.now())
+    .map((row) => ({
+      id: row.id,
+      userAgent: row.user_agent ?? null,
+      ip: row.ip ?? null,
+      createdAt: row.created_at,
+      lastSeenAt: row.last_seen_at ?? row.created_at,
+      expiresAt: new Date(Number(row.expires_at)).toISOString(),
+    }));
+}
+
+export function deleteSessionByPublicId(userId, publicId) {
+  const info = db
+    .prepare('DELETE FROM sessions WHERE user_id = ? AND public_id = ?')
+    .run(userId, publicId);
+  return Number(info.changes) > 0;
+}
+
+export function deleteOtherSessions(userId, keepTokenHash) {
+  const info = db
+    .prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?')
+    .run(userId, keepTokenHash);
+  return Number(info.changes);
+}
+
+export function deleteAllUserSessions(userId) {
+  const info = db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  return Number(info.changes);
 }
 
 /* ------------------------------- tasks ------------------------------- */
@@ -342,13 +747,14 @@ export function createTask(userId, title) {
   return getTask(userId, Number(info.lastInsertRowid));
 }
 
-export function setTaskDone(userId, taskId, done, now = new Date()) {
+export function setTaskDone(userId, taskId, done, now = new Date(), timeZone = null) {
   if (done) {
+    const tz = normalizeTimeZone(timeZone) || userTimeZone(userId);
     db.prepare(
       `UPDATE tasks
        SET done = 1, completed_at = ?, completed_day = ?
        WHERE id = ? AND user_id = ?`,
-    ).run(now.toISOString(), dayKey(now), taskId, userId);
+    ).run(now.toISOString(), dayKeyInTimeZone(now, tz), taskId, userId);
   } else {
     db.prepare(
       `UPDATE tasks
@@ -371,52 +777,76 @@ export function removeTask(userId, taskId) {
 
 /* --------------------------- focus sessions -------------------------- */
 
-export function logFocusSession(userId, taskId, durationSeconds, endedAt = new Date()) {
+export function logFocusSession(userId, taskId, durationSeconds, endedAt = new Date(), options = {}) {
   const seconds = Math.min(4 * 60 * 60, Math.max(60, Math.round(durationSeconds)));
   const minutes = Math.max(1, Math.round(seconds / 60));
+  const tz = normalizeTimeZone(options.timeZone) || userTimeZone(userId);
+  const idemKey = options.idemKey || null;
+  if (idemKey) {
+    const existing = db
+      .prepare('SELECT * FROM focus_sessions WHERE user_id = ? AND idem_key = ?')
+      .get(userId, idemKey);
+    if (existing) {
+      return {
+        id: Number(existing.id),
+        durationSeconds: Number(existing.duration_seconds),
+        durationMinutes: Number(existing.duration_minutes),
+        endedAt: existing.ended_at,
+        inserted: false,
+      };
+    }
+  }
   const info = db
     .prepare(
-      `INSERT INTO focus_sessions (user_id, task_id, duration_minutes, duration_seconds, ended_at, day)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO focus_sessions (user_id, task_id, duration_minutes, duration_seconds, ended_at, day, idem_key, room_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(userId, taskId ?? null, minutes, seconds, endedAt.toISOString(), dayKey(endedAt));
+    .run(
+      userId,
+      taskId ?? null,
+      minutes,
+      seconds,
+      endedAt.toISOString(),
+      dayKeyInTimeZone(endedAt, tz),
+      idemKey,
+      options.roomId ?? null,
+    );
   return {
     id: Number(info.lastInsertRowid),
     durationSeconds: seconds,
     durationMinutes: minutes,
     endedAt: endedAt.toISOString(),
+    inserted: true,
   };
 }
 
-export function getStreak(userId, now = new Date()) {
+export function getStreak(userId, now = new Date(), timeZone = null) {
+  const tz = normalizeTimeZone(timeZone) || userTimeZone(userId);
   const rows = db
     .prepare('SELECT DISTINCT day FROM focus_sessions WHERE user_id = ? ORDER BY day DESC')
     .all(userId);
   if (rows.length === 0) return 0;
 
   const days = new Set(rows.map((row) => row.day));
-  const today = dayKey(now);
-  const yesterday = dayKey(shiftDays(now, -1));
+  const today = dayKeyInTimeZone(now, tz);
+  const yesterday = shiftDayKey(today, -1);
 
   let cursor;
-  if (days.has(today)) {
-    cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  } else if (days.has(yesterday)) {
-    cursor = shiftDays(now, -1);
-  } else {
-    return 0;
-  }
+  if (days.has(today)) cursor = today;
+  else if (days.has(yesterday)) cursor = yesterday;
+  else return 0;
 
   let streak = 0;
-  while (days.has(dayKey(cursor))) {
+  while (days.has(cursor)) {
     streak += 1;
-    cursor = shiftDays(cursor, -1);
+    cursor = shiftDayKey(cursor, -1);
   }
   return streak;
 }
 
-export function getDashboard(userId, now = new Date()) {
-  const today = dayKey(now);
+export function getDashboard(userId, now = new Date(), timeZone = null) {
+  const tz = normalizeTimeZone(timeZone) || userTimeZone(userId);
+  const today = dayKeyInTimeZone(now, tz);
   const focus = db
     .prepare(
       `SELECT COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS sessions
@@ -429,42 +859,60 @@ export function getDashboard(userId, now = new Date()) {
 
   const todayFocusSeconds = Number(focus.seconds);
   return {
+    today: today,
     todayFocusSeconds,
     todayFocusMinutes: Math.round(todayFocusSeconds / 60),
     todaySessions: Number(focus.sessions),
     todayTasksDone: Number(tasks.done),
-    streak: getStreak(userId, now),
+    streak: getStreak(userId, now, tz),
   };
 }
 
+/** Leaderboard ranges follow each user's own timezone. */
 export function getLeaderboard(range = 'week', now = new Date()) {
-  const fromDay =
-    range === 'today' ? dayKey(now) : range === 'week' ? weekStartKey(now) : '0000-00-00';
-
   const users = db
-    .prepare('SELECT id, username, display_name, avatar FROM users WHERE hide_from_compare = 0 ORDER BY id ASC')
+    .prepare(
+      'SELECT id, username, display_name, avatar, timezone FROM users WHERE hide_from_compare = 0 ORDER BY id ASC',
+    )
     .all();
   const focusRows = db
-    .prepare(
-      `SELECT user_id, COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS sessions
-       FROM focus_sessions WHERE day >= ? GROUP BY user_id`,
-    )
-    .all(fromDay);
+    .prepare('SELECT user_id, day, duration_seconds FROM focus_sessions')
+    .all();
   const taskRows = db
-    .prepare(
-      `SELECT user_id, COUNT(*) AS done
-       FROM tasks WHERE done = 1 AND completed_day >= ? GROUP BY user_id`,
-    )
-    .all(fromDay);
+    .prepare('SELECT user_id, completed_day FROM tasks WHERE done = 1 AND completed_day IS NOT NULL')
+    .all();
 
-  const focusByUser = new Map(focusRows.map((row) => [Number(row.user_id), row]));
-  const tasksByUser = new Map(taskRows.map((row) => [Number(row.user_id), row]));
+  const focusByUser = new Map();
+  for (const row of focusRows) {
+    const id = Number(row.user_id);
+    if (!focusByUser.has(id)) focusByUser.set(id, []);
+    focusByUser.get(id).push(row);
+  }
+  const taskCounts = new Map();
+  for (const row of taskRows) {
+    const id = Number(row.user_id);
+    if (!taskCounts.has(id)) taskCounts.set(id, []);
+    taskCounts.get(id).push(row.completed_day);
+  }
 
   const rows = users.map((user) => {
     const userId = Number(user.id);
-    const focus = focusByUser.get(userId);
-    const tasks = tasksByUser.get(userId);
-    const focusSeconds = Number(focus?.seconds ?? 0);
+    const tz = normalizeTimeZone(user.timezone) || DEFAULT_TIMEZONE;
+    const todayKey = dayKeyInTimeZone(now, tz);
+    const fromDay =
+      range === 'today' ? todayKey : range === 'week' ? weekStartKeyOfDay(todayKey) : '0000-00-00';
+    let focusSeconds = 0;
+    let sessions = 0;
+    for (const row of focusByUser.get(userId) ?? []) {
+      if (row.day >= fromDay) {
+        focusSeconds += Number(row.duration_seconds);
+        sessions += 1;
+      }
+    }
+    let tasksDone = 0;
+    for (const day of taskCounts.get(userId) ?? []) {
+      if (day >= fromDay) tasksDone += 1;
+    }
     return {
       userId,
       username: user.username,
@@ -472,9 +920,10 @@ export function getLeaderboard(range = 'week', now = new Date()) {
       avatar: user.avatar ?? null,
       focusSeconds,
       focusMinutes: Math.round(focusSeconds / 60),
-      sessions: Number(focus?.sessions ?? 0),
-      tasksDone: Number(tasks?.done ?? 0),
-      streak: getStreak(userId, now),
+      sessions,
+      tasksDone,
+      streak: getStreak(userId, now, tz),
+      timezone: tz,
     };
   });
 
@@ -486,13 +935,24 @@ export function getLeaderboard(range = 'week', now = new Date()) {
       a.displayName.localeCompare(b.displayName),
   );
 
-  return { range, fromDay, rows };
+  const fromDay =
+    range === 'today'
+      ? dayKeyInTimeZone(now, DEFAULT_TIMEZONE)
+      : range === 'week'
+        ? weekStartKeyOfDay(dayKeyInTimeZone(now, DEFAULT_TIMEZONE))
+        : '0000-00-00';
+  return {
+    range,
+    fromDay,
+    rows: rows.map(({ timezone: _timezone, ...row }) => row),
+  };
 }
 
-export function getDailyStats(userId, days = 7, now = new Date()) {
+export function getDailyStats(userId, days = 7, now = new Date(), timeZone = null) {
+  const tz = normalizeTimeZone(timeZone) || userTimeZone(userId);
   const count = Math.min(30, Math.max(1, Number(days) || 7));
-  const first = shiftDays(now, -(count - 1));
-  const firstDay = dayKey(first);
+  const today = dayKeyInTimeZone(now, tz);
+  const firstDay = shiftDayKey(today, -(count - 1));
 
   const focusRows = db
     .prepare(
@@ -513,7 +973,7 @@ export function getDailyStats(userId, days = 7, now = new Date()) {
   let totalSeconds = 0;
   const result = [];
   for (let index = 0; index < count; index += 1) {
-    const day = dayKey(shiftDays(first, index));
+    const day = shiftDayKey(firstDay, index);
     const focus = focusByDay.get(day);
     const seconds = Number(focus?.seconds ?? 0);
     totalSeconds += seconds;
@@ -531,32 +991,402 @@ export function getDailyStats(userId, days = 7, now = new Date()) {
 
 /* ------------------------------- rooms ------------------------------- */
 
-function roomOut(row) {
+function timerOut(row, now = Date.now()) {
+  const status = row.timer_status || 'idle';
+  const phase = row.timer_phase || 'focus';
+  const durationSeconds = Number(row.timer_duration_seconds) || 1500;
+  const elapsedMs =
+    Number(row.timer_elapsed_ms || 0) +
+    (status === 'running' && row.timer_started_at != null
+      ? Math.max(0, now - Number(row.timer_started_at))
+      : 0);
+  const remainingMs = Math.max(0, durationSeconds * 1000 - elapsedMs);
   return {
-    id: Number(row.id),
-    name: row.name,
-    createdBy: row.created_by == null ? null : Number(row.created_by),
-    createdAt: row.created_at,
+    status,
+    phase,
+    round: Number(row.timer_round) || 0,
+    durationSeconds,
+    elapsedSeconds: Math.floor(elapsedMs / 1000),
+    remainingSeconds: Math.ceil(remainingMs / 1000),
+    endsAt: status === 'running' ? now + remainingMs : null,
+    durations: {
+      focusSeconds: Number(row.focus_seconds) || 1500,
+      shortBreakSeconds: Number(row.short_break_seconds) || 300,
+      longBreakSeconds: Number(row.long_break_seconds) || 900,
+      longBreakEvery: Number(row.long_break_every) || 4,
+    },
+    runId: row.timer_run_id ?? null,
+    updatedAt: row.timer_updated_at == null ? null : Number(row.timer_updated_at),
   };
 }
 
+function roomOut(row, now = Date.now()) {
+  return {
+    id: Number(row.id),
+    name: row.name,
+    visibility: row.visibility || 'public',
+    createdBy: row.created_by == null ? null : Number(row.created_by),
+    ownerId: row.owner_id == null ? null : Number(row.owner_id),
+    createdAt: row.created_at,
+    memberCount: Number(row.member_count ?? 0),
+    timer: timerOut(row, now),
+  };
+}
+
+const ROOM_SELECT = `
+  SELECT r.*,
+    (SELECT COUNT(*) FROM room_members rm WHERE rm.room_id = r.id AND rm.banned = 0) AS member_count
+  FROM rooms r`;
+
 export function listRooms() {
-  return db
-    .prepare('SELECT id, name, created_by, created_at FROM rooms ORDER BY id ASC')
-    .all()
-    .map(roomOut);
+  return db.prepare(`${ROOM_SELECT} ORDER BY r.id ASC`).all().map((row) => roomOut(row));
 }
 
 export function getRoom(roomId) {
-  const row = db.prepare('SELECT id, name, created_by, created_at FROM rooms WHERE id = ?').get(roomId);
+  const row = db.prepare(`${ROOM_SELECT} WHERE r.id = ?`).get(roomId);
   return row ? roomOut(row) : null;
 }
 
-export function createRoom(name, createdBy) {
+export function getRoomRaw(roomId) {
+  return db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) ?? null;
+}
+
+export function createRoom(name, createdBy, visibility = 'public') {
+  const safeVisibility = visibility === 'private' ? 'private' : 'public';
+  const now = new Date().toISOString();
   const info = db
-    .prepare('INSERT INTO rooms (name, created_by, created_at) VALUES (?, ?, ?)')
-    .run(name, createdBy, new Date().toISOString());
-  return getRoom(Number(info.lastInsertRowid));
+    .prepare(
+      'INSERT INTO rooms (name, created_by, owner_id, visibility, created_at) VALUES (?, ?, ?, ?, ?)',
+    )
+    .run(name, createdBy ?? null, createdBy ?? null, safeVisibility, now);
+  const roomId = Number(info.lastInsertRowid);
+  if (createdBy != null) {
+    db.prepare(
+      "INSERT OR REPLACE INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
+    ).run(roomId, createdBy, now);
+  }
+  return getRoom(roomId);
+}
+
+/** Public rooms plus private rooms where the user is an active member. */
+export function listRoomsForUser(userId) {
+  const rows = db
+    .prepare(
+      `${ROOM_SELECT}
+       WHERE r.visibility = 'public'
+          OR EXISTS (
+            SELECT 1 FROM room_members m
+            WHERE m.room_id = r.id AND m.user_id = ? AND m.banned = 0
+          )
+       ORDER BY r.id ASC`,
+    )
+    .all(userId);
+  return rows.map((row) => {
+    const membership = getMembership(row.id, userId);
+    return {
+      ...roomOut(row),
+      isMember: Boolean(membership && !membership.banned),
+      role: membership && !membership.banned ? membership.role : null,
+      banned: Boolean(membership?.banned),
+    };
+  });
+}
+
+/** Returns room metadata only when the user may see it. Private non-member -> null (404). */
+export function getRoomForUser(roomId, userId) {
+  const row = db.prepare(`${ROOM_SELECT} WHERE r.id = ?`).get(roomId);
+  if (!row) return null;
+  const membership = getMembership(roomId, userId);
+  const isMember = Boolean(membership && !membership.banned);
+  if ((row.visibility || 'public') !== 'public' && !isMember) return null;
+  return {
+    ...roomOut(row),
+    isMember,
+    role: isMember ? membership.role : null,
+  };
+}
+
+export function updateRoom(roomId, { name, visibility }) {
+  const current = getRoom(roomId);
+  if (!current) return null;
+  const nextName = name ?? current.name;
+  const nextVisibility = visibility ?? current.visibility;
+  db.prepare('UPDATE rooms SET name = ?, visibility = ? WHERE id = ?').run(
+    nextName,
+    nextVisibility === 'private' ? 'private' : 'public',
+    roomId,
+  );
+  return getRoom(roomId);
+}
+
+export function deleteRoom(roomId) {
+  const info = db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
+  return Number(info.changes) > 0;
+}
+
+export function getMembership(roomId, userId) {
+  const row = db
+    .prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?')
+    .get(roomId, userId);
+  if (!row) return null;
+  return {
+    roomId: Number(row.room_id),
+    userId: Number(row.user_id),
+    role: row.role,
+    joinedAt: row.joined_at,
+    banned: Boolean(row.banned),
+    bannedAt: row.banned_at ?? null,
+    bannedBy: row.banned_by == null ? null : Number(row.banned_by),
+    banReason: row.ban_reason ?? null,
+  };
+}
+
+export function listRoomMembers(roomId, { includeBanned = false } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT m.role, m.joined_at, m.banned, m.banned_at, m.ban_reason, u.id, u.username, u.display_name, u.avatar
+       FROM room_members m JOIN users u ON u.id = m.user_id
+       WHERE m.room_id = ? ${includeBanned ? '' : 'AND m.banned = 0'}
+       ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'moderator' THEN 1 ELSE 2 END, m.joined_at ASC, u.id ASC`,
+    )
+    .all(roomId);
+  return rows.map((row) => ({
+    userId: Number(row.id),
+    username: row.username,
+    displayName: row.display_name,
+    avatar: row.avatar ?? null,
+    role: row.role,
+    joinedAt: row.joined_at,
+    banned: Boolean(row.banned),
+    bannedAt: row.banned_at ?? null,
+    banReason: row.ban_reason ?? null,
+  }));
+}
+
+export function joinRoom(roomId, userId) {
+  const membership = getMembership(roomId, userId);
+  if (membership?.banned) return { error: 'banned', membership };
+  if (membership) return { membership, joined: false };
+  db.prepare(
+    "INSERT INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+  ).run(roomId, userId, new Date().toISOString());
+  return { membership: getMembership(roomId, userId), joined: true };
+}
+
+export function leaveRoom(roomId, userId) {
+  const membership = getMembership(roomId, userId);
+  if (!membership) return { removed: false };
+  if (membership.role === 'owner') return { error: 'owner' };
+  db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, userId);
+  return { removed: true };
+}
+
+export function setMemberRole(roomId, userId, role) {
+  if (!['moderator', 'member'].includes(role)) return null;
+  const membership = getMembership(roomId, userId);
+  if (!membership || membership.banned || membership.role === 'owner') return null;
+  db.prepare('UPDATE room_members SET role = ? WHERE room_id = ? AND user_id = ?').run(
+    role,
+    roomId,
+    userId,
+  );
+  return getMembership(roomId, userId);
+}
+
+export function removeRoomMember(roomId, userId) {
+  const membership = getMembership(roomId, userId);
+  if (!membership || membership.role === 'owner') return false;
+  const info = db
+    .prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?')
+    .run(roomId, userId);
+  return Number(info.changes) > 0;
+}
+
+export function banRoomMember(roomId, userId, bannedBy, reason = '') {
+  const now = new Date().toISOString();
+  const membership = getMembership(roomId, userId);
+  if (membership) {
+    if (membership.role === 'owner') return null;
+    db.prepare(
+      "UPDATE room_members SET banned = 1, role = 'member', banned_at = ?, banned_by = ?, ban_reason = ? WHERE room_id = ? AND user_id = ?",
+    ).run(now, bannedBy, reason || null, roomId, userId);
+  } else {
+    db.prepare(
+      "INSERT INTO room_members (room_id, user_id, role, joined_at, banned, banned_at, banned_by, ban_reason) VALUES (?, ?, 'member', ?, 1, ?, ?, ?)",
+    ).run(roomId, userId, now, now, bannedBy, reason || null);
+  }
+  return getMembership(roomId, userId);
+}
+
+export function unbanRoomMember(roomId, userId) {
+  const membership = getMembership(roomId, userId);
+  if (!membership || !membership.banned) return null;
+  db.prepare(
+    'UPDATE room_members SET banned = 0, banned_at = NULL, banned_by = NULL, ban_reason = NULL, role = \'member\' WHERE room_id = ? AND user_id = ?',
+  ).run(roomId, userId);
+  return getMembership(roomId, userId);
+}
+
+export function transferRoomOwnership(roomId, newOwnerId) {
+  const room = getRoom(roomId);
+  if (!room || room.ownerId == null) return null;
+  const target = getMembership(roomId, newOwnerId);
+  if (!target || target.banned) return null;
+  const previousOwnerId = room.ownerId;
+  if (Number(newOwnerId) === Number(previousOwnerId)) return room;
+  db.prepare(
+    "UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?",
+  ).run(roomId, newOwnerId);
+  db.prepare(
+    "UPDATE room_members SET role = 'moderator' WHERE room_id = ? AND user_id = ?",
+  ).run(roomId, previousOwnerId);
+  db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(newOwnerId, roomId);
+  return getRoom(roomId);
+}
+
+/* ------------------------------ invites ------------------------------ */
+
+function inviteOut(row) {
+  return {
+    id: Number(row.id),
+    roomId: Number(row.room_id),
+    createdBy: row.created_by == null ? null : Number(row.created_by),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at == null ? null : Number(row.expires_at),
+    maxUses: row.max_uses == null ? null : Number(row.max_uses),
+    uses: Number(row.uses ?? 0),
+    revokedAt: row.revoked_at ?? null,
+  };
+}
+
+export function createRoomInvite(roomId, createdBy, { expiresAt = null, maxUses = null } = {}) {
+  const token = crypto.randomBytes(24).toString('base64url');
+  const info = db
+    .prepare(
+      `INSERT INTO room_invites (room_id, token_hash, created_by, created_at, expires_at, max_uses)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(roomId, sha256Hex(token), createdBy, new Date().toISOString(), expiresAt, maxUses);
+  const row = db.prepare('SELECT * FROM room_invites WHERE id = ?').get(Number(info.lastInsertRowid));
+  return { invite: inviteOut(row), token };
+}
+
+export function listRoomInvites(roomId) {
+  return db
+    .prepare('SELECT * FROM room_invites WHERE room_id = ? ORDER BY id DESC')
+    .all(roomId)
+    .map(inviteOut);
+}
+
+export function revokeRoomInvite(roomId, inviteId) {
+  const info = db
+    .prepare('UPDATE room_invites SET revoked_at = ? WHERE id = ? AND room_id = ? AND revoked_at IS NULL')
+    .run(new Date().toISOString(), inviteId, roomId);
+  return Number(info.changes) > 0;
+}
+
+export function getInviteByToken(token) {
+  if (typeof token !== 'string' || token.length < 16) return null;
+  const row = db
+    .prepare('SELECT * FROM room_invites WHERE token_hash = ?')
+    .get(sha256Hex(token));
+  if (!row) return null;
+  return inviteOut(row);
+}
+
+export function isInviteUsable(invite, nowMs = Date.now()) {
+  if (!invite) return false;
+  if (invite.revokedAt) return false;
+  if (invite.expiresAt != null && invite.expiresAt <= nowMs) return false;
+  if (invite.maxUses != null && invite.uses >= invite.maxUses) return false;
+  return true;
+}
+
+export function acceptRoomInvite(token, userId) {
+  const invite = getInviteByToken(token);
+  if (!isInviteUsable(invite)) return { error: 'invalid' };
+  const room = getRoom(invite.roomId);
+  if (!room) return { error: 'invalid' };
+  const membership = getMembership(invite.roomId, userId);
+  if (membership?.banned) return { error: 'banned' };
+  if (membership) return { room: getRoomForUser(invite.roomId, userId), joined: false };
+  db.prepare(
+    "INSERT INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+  ).run(invite.roomId, userId, new Date().toISOString());
+  db.prepare('UPDATE room_invites SET uses = uses + 1 WHERE id = ?').run(invite.id);
+  return { room: getRoomForUser(invite.roomId, userId), joined: true };
+}
+
+/* --------------------------- shared room timer ----------------------- */
+
+const TIMER_COLUMNS = {
+  status: 'timer_status',
+  phase: 'timer_phase',
+  durationSeconds: 'timer_duration_seconds',
+  elapsedMs: 'timer_elapsed_ms',
+  startedAt: 'timer_started_at',
+  runId: 'timer_run_id',
+  round: 'timer_round',
+  focusSeconds: 'focus_seconds',
+  shortBreakSeconds: 'short_break_seconds',
+  longBreakSeconds: 'long_break_seconds',
+  longBreakEvery: 'long_break_every',
+};
+
+export function getRoomTimer(roomId) {
+  const row = getRoomRaw(roomId);
+  if (!row) return null;
+  return {
+    status: row.timer_status || 'idle',
+    phase: row.timer_phase || 'focus',
+    durationSeconds: Number(row.timer_duration_seconds) || 1500,
+    elapsedMs: Number(row.timer_elapsed_ms) || 0,
+    startedAt: row.timer_started_at == null ? null : Number(row.timer_started_at),
+    runId: row.timer_run_id ?? null,
+    round: Number(row.timer_round) || 0,
+    focusSeconds: Number(row.focus_seconds) || 1500,
+    shortBreakSeconds: Number(row.short_break_seconds) || 300,
+    longBreakSeconds: Number(row.long_break_seconds) || 900,
+    longBreakEvery: Number(row.long_break_every) || 4,
+    updatedAt: row.timer_updated_at == null ? null : Number(row.timer_updated_at),
+  };
+}
+
+export function updateRoomTimer(roomId, fields) {
+  const sets = [];
+  const values = [];
+  for (const [key, column] of Object.entries(TIMER_COLUMNS)) {
+    if (fields[key] !== undefined) {
+      sets.push(`${column} = ?`);
+      values.push(fields[key]);
+    }
+  }
+  sets.push('timer_updated_at = ?');
+  values.push(Date.now());
+  values.push(roomId);
+  db.prepare(`UPDATE rooms SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+  return getRoomTimer(roomId);
+}
+
+export function addTimerParticipant(runId, roomId, userId) {
+  if (!runId) return;
+  db.prepare(
+    'INSERT OR IGNORE INTO room_timer_participants (run_id, room_id, user_id, joined_at) VALUES (?, ?, ?, ?)',
+  ).run(runId, roomId, userId, new Date().toISOString());
+}
+
+export function listTimerParticipants(runId) {
+  return db
+    .prepare('SELECT user_id FROM room_timer_participants WHERE run_id = ? ORDER BY user_id ASC')
+    .all(runId)
+    .map((row) => Number(row.user_id));
+}
+
+export function listRoomsWithRunningTimers() {
+  return db
+    .prepare("SELECT id FROM rooms WHERE timer_status = 'running'")
+    .all()
+    .map((row) => Number(row.id));
 }
 
 /* ------------------------------ learning ----------------------------- */
@@ -646,11 +1476,13 @@ function sortedTotals(map, labelKey) {
     .sort((a, b) => b.seconds - a.seconds || a[labelKey].localeCompare(b[labelKey]));
 }
 
-export function getActivitySummary(userId, range = 'week', now = new Date()) {
+export function getActivitySummary(userId, range = 'week', now = new Date(), timeZone = null) {
+  const tz = normalizeTimeZone(timeZone) || userTimeZone(userId);
   const safeRange = ['week', 'month', 'all'].includes(range) ? range : 'week';
   const dayCount = safeRange === 'week' ? 7 : safeRange === 'month' ? 30 : null;
-  const firstDay = dayCount ? shiftDays(now, -(dayCount - 1)) : null;
-  const fromKey = firstDay ? dayKey(firstDay) : '0000-00-00';
+  const today = dayKeyInTimeZone(now, tz);
+  const firstDay = dayCount ? shiftDayKey(today, -(dayCount - 1)) : null;
+  const fromKey = firstDay ?? '0000-00-00';
 
   const rows = db
     .prepare(
@@ -713,7 +1545,7 @@ export function getActivitySummary(userId, range = 'week', now = new Date()) {
       .map(([day, seconds]) => ({ day, seconds }));
   } else {
     for (let index = 0; index < dayCount; index += 1) {
-      const day = dayKey(shiftDays(firstDay, index));
+      const day = shiftDayKey(firstDay, index);
       byDay.push({ day, seconds: dayMap.get(day) ?? 0 });
     }
   }
@@ -788,7 +1620,6 @@ export function getUserByTrackerToken(token) {
 }
 
 /* ------------------------ tracker ingest helpers --------------------- */
-
 export function trackerIdExists(userId, idKey) {
   if (!idKey) return false;
   return Boolean(
@@ -798,9 +1629,7 @@ export function trackerIdExists(userId, idKey) {
 
 function overlappingTrackerEvents(userId, startMs, endMs) {
   return db
-    .prepare(
-      'SELECT * FROM tracker_events WHERE user_id = ? AND ended_at > ? AND started_at < ?',
-    )
+    .prepare('SELECT * FROM tracker_events WHERE user_id = ? AND ended_at > ? AND started_at < ?')
     .all(userId, startMs, endMs);
 }
 
@@ -848,8 +1677,6 @@ export function trimPcTrackerOverlap(userId, startMs, endMs) {
             day: activity.day,
             source: 'tracker',
           });
-          // Keep the non-overlapping part of the PC window so later reports
-          // cannot count that time twice. Extension time wins.
           const rowStart = Number(row.started_at);
           const rowEnd = Number(row.ended_at);
           const afterMs = rowEnd - endMs;
@@ -900,12 +1727,11 @@ export function recordTrackerEvent({ userId, activityId, source, name, startedAt
 export function getPublicShare(token, now = new Date()) {
   if (typeof token !== 'string' || token.length < 8) return null;
   const user = db
-    .prepare(
-      'SELECT id, username, display_name, avatar, created_at FROM users WHERE share_token = ?',
-    )
+    .prepare('SELECT id, username, display_name, avatar, timezone, created_at FROM users WHERE share_token = ?')
     .get(token);
   if (!user) return null;
   const userId = Number(user.id);
+  const tz = normalizeTimeZone(user.timezone) || DEFAULT_TIMEZONE;
 
   const focusTotal = db
     .prepare('SELECT COALESCE(SUM(duration_seconds), 0) AS seconds, COUNT(*) AS sessions FROM focus_sessions WHERE user_id = ?')
@@ -913,25 +1739,25 @@ export function getPublicShare(token, now = new Date()) {
   const tasksDone = db
     .prepare('SELECT COUNT(*) AS done FROM tasks WHERE user_id = ? AND done = 1')
     .get(userId);
-  const weekStart = shiftDays(now, -6);
-  const weekKey = dayKey(weekStart);
+  const today = dayKeyInTimeZone(now, tz);
+  const weekStart = shiftDayKey(today, -6);
   const weekRows = db
     .prepare(
       `SELECT day, COALESCE(SUM(duration_seconds), 0) AS seconds
        FROM focus_sessions WHERE user_id = ? AND day >= ? GROUP BY day`,
     )
-    .all(userId, weekKey);
+    .all(userId, weekStart);
   const weekMap = new Map(weekRows.map((row) => [row.day, Number(row.seconds)]));
   let weekSeconds = 0;
   const weekByDay = [];
   for (let index = 0; index < 7; index += 1) {
-    const day = dayKey(shiftDays(weekStart, index));
+    const day = shiftDayKey(weekStart, index);
     const seconds = weekMap.get(day) ?? 0;
     weekSeconds += seconds;
     weekByDay.push({ day, seconds });
   }
 
-  const learning = getActivitySummary(userId, 'all', now);
+  const learning = getActivitySummary(userId, 'all', now, tz);
   const recent = db
     .prepare('SELECT * FROM activities WHERE user_id = ? ORDER BY day DESC, id DESC LIMIT 12')
     .all(userId)
@@ -948,7 +1774,7 @@ export function getPublicShare(token, now = new Date()) {
       totalSeconds: Number(focusTotal.seconds),
       sessions: Number(focusTotal.sessions),
       tasksDone: Number(tasksDone.done),
-      streak: getStreak(userId, now),
+      streak: getStreak(userId, now, tz),
       weekSeconds,
       weekByDay,
     },
@@ -969,6 +1795,8 @@ export function getPublicShare(token, now = new Date()) {
 
 /* ------------------------------ messages ----------------------------- */
 
+export const REMOVED_MESSAGE_BODY = '[Message removed by a moderator]';
+
 function messageOut(row) {
   return {
     id: Number(row.id),
@@ -976,39 +1804,55 @@ function messageOut(row) {
     senderName: row.display_name,
     senderAvatar: row.avatar ?? null,
     recipientId: row.recipient_id == null ? null : Number(row.recipient_id),
-    body: row.body,
+    roomId: row.room_id == null ? null : Number(row.room_id),
+    body: row.deleted_at ? REMOVED_MESSAGE_BODY : row.body,
     createdAt: row.created_at,
+    deletedAt: row.deleted_at ?? null,
   };
 }
 
-export function createMessage(senderId, recipientId, body) {
+export function createMessage(senderId, recipientIdOrOptions, bodyArg) {
+  let recipientId = null;
+  let roomId = null;
+  let body = bodyArg;
+  if (recipientIdOrOptions && typeof recipientIdOrOptions === 'object') {
+    recipientId = recipientIdOrOptions.recipientId ?? null;
+    roomId = recipientIdOrOptions.roomId ?? null;
+    body = recipientIdOrOptions.body;
+  } else {
+    recipientId = recipientIdOrOptions ?? null;
+  }
   const info = db
-    .prepare('INSERT INTO messages (sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?)')
-    .run(senderId, recipientId ?? null, body, new Date().toISOString());
+    .prepare('INSERT INTO messages (sender_id, recipient_id, room_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(senderId, recipientId, roomId, body, new Date().toISOString());
+  return getMessage(Number(info.lastInsertRowid));
+}
+
+export function getMessage(messageId) {
   const row = db
     .prepare(
       `SELECT m.*, u.display_name, u.avatar
        FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?`,
     )
-    .get(Number(info.lastInsertRowid));
-  return messageOut(row);
+    .get(messageId);
+  return row ? messageOut(row) : null;
 }
 
-export function listMessages(userId, recipientId = null, limit = 100) {
-  if (recipientId == null) {
-    return db
-      .prepare(
-        `SELECT * FROM (
-           SELECT m.*, u.display_name, u.avatar
-           FROM messages m JOIN users u ON u.id = m.sender_id
-           WHERE m.recipient_id IS NULL
-           ORDER BY m.id DESC LIMIT ?
-         ) ORDER BY id ASC`,
-      )
-      .all(limit)
-      .map(messageOut);
-  }
+export function listRoomMessages(roomId, limit = 100) {
+  return db
+    .prepare(
+      `SELECT * FROM (
+         SELECT m.*, u.display_name, u.avatar
+         FROM messages m JOIN users u ON u.id = m.sender_id
+         WHERE m.room_id = ?
+         ORDER BY m.id DESC LIMIT ?
+       ) ORDER BY id ASC`,
+    )
+    .all(roomId, limit)
+    .map(messageOut);
+}
 
+export function listDmMessages(userId, recipientId, limit = 100) {
   return db
     .prepare(
       `SELECT * FROM (
@@ -1022,3 +1866,275 @@ export function listMessages(userId, recipientId = null, limit = 100) {
     .all(userId, recipientId, recipientId, userId, limit)
     .map(messageOut);
 }
+
+/** Backwards-compatible alias: DM history only (group chat moved to rooms). */
+export function listMessages(userId, recipientId = null, limit = 100) {
+  if (recipientId == null) return [];
+  return listDmMessages(userId, recipientId, limit);
+}
+
+export function softDeleteMessage(messageId, moderatorId) {
+  db.prepare(
+    "UPDATE messages SET deleted_at = ?, deleted_by = ?, body = ? WHERE id = ? AND deleted_at IS NULL",
+  ).run(new Date().toISOString(), moderatorId, REMOVED_MESSAGE_BODY, messageId);
+  return getMessage(messageId);
+}
+
+export function listMessagesAuthoredBy(userId, limit = 1000) {
+  return db
+    .prepare(
+      `SELECT m.*, u.display_name, u.avatar FROM messages m JOIN users u ON u.id = m.sender_id
+       WHERE m.sender_id = ? ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(userId, limit)
+    .map(messageOut);
+}
+
+export function listDmMessagesForUser(userId, limit = 2000) {
+  return db
+    .prepare(
+      `SELECT m.*, u.display_name, u.avatar FROM messages m JOIN users u ON u.id = m.sender_id
+       WHERE m.recipient_id = ? ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(userId, limit)
+    .map(messageOut);
+}
+
+/* ------------------------- blocks and reports ------------------------ */
+
+export function isBlockedBetween(a, b) {
+  if (a == null || b == null) return false;
+  const row = db
+    .prepare(
+      `SELECT 1 AS found FROM user_blocks
+       WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)`,
+    )
+    .get(a, b, b, a);
+  return Boolean(row);
+}
+
+export function blockUser(blockerId, targetId) {
+  db.prepare(
+    'INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)',
+  ).run(blockerId, targetId, new Date().toISOString());
+}
+
+export function unblockUser(blockerId, targetId) {
+  const info = db
+    .prepare('DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?')
+    .run(blockerId, targetId);
+  return Number(info.changes) > 0;
+}
+
+export function listBlockedUsers(userId) {
+  return db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.avatar, b.created_at
+       FROM user_blocks b JOIN users u ON u.id = b.blocked_id
+       WHERE b.blocker_id = ? ORDER BY b.created_at DESC`,
+    )
+    .all(userId)
+    .map((row) => ({
+      userId: Number(row.id),
+      username: row.username,
+      displayName: row.display_name,
+      avatar: row.avatar ?? null,
+      blockedAt: row.created_at,
+    }));
+}
+
+export function createReport({ reporterId, targetType, targetId, reason, details }) {
+  const info = db
+    .prepare(
+      `INSERT INTO reports (reporter_id, target_type, target_id, reason, details, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'open', ?)`,
+    )
+    .run(reporterId, targetType, String(targetId), reason, details || null, new Date().toISOString());
+  return getReport(Number(info.lastInsertRowid));
+}
+
+function reportOut(row) {
+  return {
+    id: Number(row.id),
+    reporterId: row.reporter_id == null ? null : Number(row.reporter_id),
+    reporterName: row.reporter_name ?? null,
+    targetType: row.target_type,
+    targetId: row.target_id,
+    reason: row.reason,
+    details: row.details ?? null,
+    status: row.status,
+    createdAt: row.created_at,
+    reviewedAt: row.reviewed_at ?? null,
+    reviewedBy: row.reviewed_by == null ? null : Number(row.reviewed_by),
+    resolution: row.resolution ?? null,
+  };
+}
+
+export function getReport(reportId) {
+  const row = db
+    .prepare(
+      `SELECT r.*, u.display_name AS reporter_name FROM reports r
+       LEFT JOIN users u ON u.id = r.reporter_id WHERE r.id = ?`,
+    )
+    .get(reportId);
+  return row ? reportOut(row) : null;
+}
+
+export function listReports({ status = null } = {}) {
+  const rows = status
+    ? db
+        .prepare(
+          `SELECT r.*, u.display_name AS reporter_name FROM reports r
+           LEFT JOIN users u ON u.id = r.reporter_id WHERE r.status = ? ORDER BY r.id DESC LIMIT 200`,
+        )
+        .all(status)
+    : db
+        .prepare(
+          `SELECT r.*, u.display_name AS reporter_name FROM reports r
+           LEFT JOIN users u ON u.id = r.reporter_id ORDER BY r.id DESC LIMIT 200`,
+        )
+        .all();
+  return rows.map(reportOut);
+}
+
+export function updateReport(reportId, { status, reviewedBy, resolution }) {
+  db.prepare(
+    'UPDATE reports SET status = ?, reviewed_by = ?, reviewed_at = ?, resolution = ? WHERE id = ?',
+  ).run(status, reviewedBy ?? null, new Date().toISOString(), resolution ?? null, reportId);
+  return getReport(reportId);
+}
+
+export function addModerationLog({ adminId, action, targetType, targetId, notes }) {
+  db.prepare(
+    'INSERT INTO moderation_log (admin_id, action, target_type, target_id, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(adminId ?? null, action, targetType, targetId == null ? null : String(targetId), notes ?? null, new Date().toISOString());
+}
+
+/* --------------------- account export and deletion ------------------- */
+
+export function exportUserData(userId) {
+  const user = getUserById(userId);
+  if (!user) return null;
+  const tasks = listTasks(userId);
+  const focusSessions = db
+    .prepare(
+      `SELECT id, task_id, duration_minutes, duration_seconds, ended_at, day, room_id
+       FROM focus_sessions WHERE user_id = ? ORDER BY id ASC`,
+    )
+    .all(userId)
+    .map((row) => ({
+      id: Number(row.id),
+      taskId: row.task_id == null ? null : Number(row.task_id),
+      durationMinutes: Number(row.duration_minutes),
+      durationSeconds: Number(row.duration_seconds),
+      endedAt: row.ended_at,
+      day: row.day,
+      roomId: row.room_id == null ? null : Number(row.room_id),
+    }));
+  const trackerEvents = db
+    .prepare(
+      'SELECT id, source, name, started_at, ended_at, seconds, created_at FROM tracker_events WHERE user_id = ? ORDER BY id ASC',
+    )
+    .all(userId)
+    .map((row) => ({
+      id: Number(row.id),
+      source: row.source,
+      name: row.name,
+      startedAt: new Date(Number(row.started_at)).toISOString(),
+      endedAt: new Date(Number(row.ended_at)).toISOString(),
+      seconds: Number(row.seconds),
+      createdAt: row.created_at,
+    }));
+  const memberships = db
+    .prepare(
+      `SELECT m.room_id, r.name, r.visibility, m.role, m.joined_at, m.banned
+       FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ? ORDER BY m.room_id ASC`,
+    )
+    .all(userId)
+    .map((row) => ({
+      roomId: Number(row.room_id),
+      roomName: row.name,
+      visibility: row.visibility,
+      role: row.role,
+      joinedAt: row.joined_at,
+      banned: Boolean(row.banned),
+    }));
+  const roomsOwned = db
+    .prepare('SELECT id, name, visibility, created_at FROM rooms WHERE owner_id = ? ORDER BY id ASC')
+    .all(userId)
+    .map((row) => ({
+      id: Number(row.id),
+      name: row.name,
+      visibility: row.visibility,
+      createdAt: row.created_at,
+    }));
+  const reportsFiled = db
+    .prepare('SELECT id, target_type, target_id, reason, details, status, created_at FROM reports WHERE reporter_id = ? ORDER BY id ASC')
+    .all(userId)
+    .map((row) => ({
+      id: Number(row.id),
+      targetType: row.target_type,
+      targetId: row.target_id,
+      reason: row.reason,
+      details: row.details ?? null,
+      status: row.status,
+      createdAt: row.created_at,
+    }));
+
+  return {
+    exportedAt: new Date().toISOString(),
+    profile: {
+      id: Number(user.id),
+      username: user.username,
+      displayName: user.display_name,
+      email: user.email ?? null,
+      emailVerified: Boolean(user.email_verified),
+      timezone: user.timezone,
+      hideFromCompare: Boolean(user.hide_from_compare),
+      createdAt: user.created_at,
+    },
+    tasks,
+    focusSessions,
+    learningEntries: listActivities(userId, 200),
+    trackerEvents,
+    rooms: { memberships, owned: roomsOwned },
+    messages: {
+      authored: listMessagesAuthoredBy(userId),
+      directMessagesReceived: listDmMessagesForUser(userId),
+    },
+    reportsFiled,
+    blockedUsers: listBlockedUsers(userId),
+  };
+}
+
+/**
+ * Deletes an account and its personal data. Owned rooms are transferred to the
+ * earliest active member (moderators first). If no member is left, the room is
+ * deleted with its messages. Documented in docs/DATA_RETENTION.md.
+ */
+export function deleteUserAccount(userId) {
+  const owned = db.prepare('SELECT id FROM rooms WHERE owner_id = ?').all(userId);
+  for (const room of owned) {
+    const successor = db
+      .prepare(
+        `SELECT user_id FROM room_members
+         WHERE room_id = ? AND user_id <> ? AND banned = 0
+         ORDER BY CASE role WHEN 'moderator' THEN 0 ELSE 1 END, joined_at ASC, user_id ASC
+         LIMIT 1`,
+      )
+      .get(room.id, userId);
+    if (successor) {
+      db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(successor.user_id, room.id);
+      db.prepare("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?").run(
+        room.id,
+        successor.user_id,
+      );
+    } else {
+      db.prepare('DELETE FROM rooms WHERE id = ?').run(room.id);
+    }
+  }
+  const info = db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  return Number(info.changes) > 0;
+}
+
+export { shiftDays };

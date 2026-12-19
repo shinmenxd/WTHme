@@ -6,6 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import * as store from './db.js';
+import { DEFAULT_TIMEZONE, normalizeTimeZone } from './time.mjs';
+import { createLogger } from './logger.mjs';
+import { createMailer } from './mail.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..');
@@ -37,6 +40,7 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const COOKIE_SECURE =
   process.env.COOKIE_SECURE === '1' || (IS_PRODUCTION && process.env.COOKIE_SECURE !== '0');
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT_DIR, 'data');
 const ALLOWED_ORIGINS = new Set(
   String(process.env.ALLOWED_ORIGINS || '')
     .split(',')
@@ -45,7 +49,7 @@ const ALLOWED_ORIGINS = new Set(
 );
 const AVATAR_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const OAUTH_STATE_COOKIE = 'nook_oauth_state';
-const OAUTH_APP_URL = String(process.env.APP_URL || process.env.WTHME_URL || '').replace(/\/+$/, '');
+const APP_URL = String(process.env.APP_URL || process.env.WTHME_URL || '').replace(/\/+$/, '');
 const OAUTH_PROVIDERS = {
   google: {
     label: 'Google',
@@ -59,17 +63,39 @@ const OAUTH_PROVIDERS = {
   },
 };
 
+const logger = createLogger(process.env);
+const mailer = createMailer(process.env, DATA_DIR);
+
 const app = express();
 app.disable('x-powered-by');
 if (TRUST_PROXY) app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 
-// Basic security headers. No external CDN is used, so the policy stays tight.
+/* -------------------------- security middleware ----------------------- */
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "font-src 'self'",
+  "media-src 'self' blob:",
+  "connect-src 'self' ws: wss:",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
 app.use((req, res, next) => {
+  res.set('Content-Security-Policy', CSP);
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'DENY');
   res.set('Referrer-Policy', 'same-origin');
   res.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+  res.set('Cross-Origin-Opener-Policy', 'same-origin');
+  res.set('X-Permitted-Cross-Domain-Policies', 'none');
+  if (COOKIE_SECURE) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   next();
 });
 
@@ -92,7 +118,16 @@ app.use((req, res, next) => {
   return next();
 });
 
-// Small fixed-window rate limiter for login, sign-up, and tracker uploads.
+// Structured request logging in production only (redacted, no query strings or cookies).
+if (IS_PRODUCTION) {
+  app.use((req, res, next) => {
+    const startedAt = Date.now();
+    res.on('finish', () => logger.http(req, res, Date.now() - startedAt));
+    next();
+  });
+}
+
+// Small fixed-window rate limiter.
 function createRateLimiter({ windowMs, max }) {
   const buckets = new Map();
   return {
@@ -100,7 +135,7 @@ function createRateLimiter({ windowMs, max }) {
       const now = Date.now();
       const current = buckets.get(key);
       if (!current || current.resetAt <= now) {
-        if (buckets.size > 10_000) {
+        if (buckets.size > 20_000) {
           for (const [bucketKey, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(bucketKey);
         }
         buckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -116,9 +151,31 @@ function createRateLimiter({ windowMs, max }) {
   };
 }
 
-const loginLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
-const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30 });
-const trackerLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 180 });
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const limiters = {
+  login: createRateLimiter({ windowMs: 10 * MINUTE, max: 20 }),
+  register: createRateLimiter({ windowMs: HOUR, max: 10 }),
+  tracker: createRateLimiter({ windowMs: MINUTE, max: 180 }),
+  chat: createRateLimiter({ windowMs: 10 * 1000, max: 15 }),
+  roomCreate: createRateLimiter({ windowMs: HOUR, max: 10 }),
+  inviteCreate: createRateLimiter({ windowMs: HOUR, max: 30 }),
+  inviteAttempt: createRateLimiter({ windowMs: 10 * MINUTE, max: 30 }),
+  report: createRateLimiter({ windowMs: HOUR, max: 10 }),
+  publicShare: createRateLimiter({ windowMs: MINUTE, max: 120 }),
+  forgot: createRateLimiter({ windowMs: 15 * MINUTE, max: 10 }),
+  forgotTarget: createRateLimiter({ windowMs: HOUR, max: 5 }),
+  emailChange: createRateLimiter({ windowMs: HOUR, max: 5 }),
+  verifyAttempt: createRateLimiter({ windowMs: 10 * MINUTE, max: 20 }),
+  trackerToken: createRateLimiter({ windowMs: HOUR, max: 30 }),
+  roomMessages: createRateLimiter({ windowMs: MINUTE, max: 120 }),
+};
+
+function tooMany(res, key, limiter, message) {
+  if (limiter.check(key)) return false;
+  res.status(429).json({ error: message });
+  return true;
+}
 
 /* ----------------------------- helpers ------------------------------- */
 
@@ -149,21 +206,11 @@ function hashPassword(password) {
 }
 
 function verifyPassword(password, stored) {
-  const [saltHex, hashHex] = String(stored).split(':');
+  const [saltHex, hashHex] = String(stored || '').split(':');
   if (!saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, 'hex');
   const actual = crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), expected.length);
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-}
-
-function publicUser(row) {
-  return {
-    id: Number(row.id),
-    username: row.username,
-    displayName: row.display_name,
-    avatar: row.avatar ?? null,
-    hideFromCompare: Boolean(row.hide_from_compare),
-  };
 }
 
 function cleanText(value, maxLength) {
@@ -180,24 +227,73 @@ function cleanMessage(value, maxLength = 1000) {
     .slice(0, maxLength);
 }
 
+function cleanEmail(value) {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  if (email.length < 5 || email.length > 254) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return null;
+  return email;
+}
+
+function publicUser(row) {
+  return {
+    id: Number(row.id),
+    username: row.username,
+    displayName: row.display_name,
+    avatar: row.avatar ?? null,
+    hideFromCompare: Boolean(row.hide_from_compare),
+    email: row.email ?? null,
+    emailVerified: Boolean(row.email_verified),
+    timezone: normalizeTimeZone(row.timezone) || DEFAULT_TIMEZONE,
+    isAdmin: row.role === 'admin',
+    hasPassword: Boolean(row.password_hash),
+  };
+}
+
+function cleanBaseUrl(req) {
+  if (APP_URL) return APP_URL;
+  return `${req.protocol}://${req.get('host')}`;
+}
+
 function currentAuth(req) {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
-  const user = store.getUserBySession(sha256(token));
-  return user ? publicUser(user) : null;
+  const tokenHash = sha256(token);
+  const row = store.getUserBySession(tokenHash);
+  if (!row) return null;
+  return {
+    row,
+    tokenHash,
+    sessionId: row.session_public_id ?? null,
+    suspended: store.isSuspended(row),
+    user: publicUser(row),
+  };
 }
 
 function requireAuth(req, res, next) {
-  const user = currentAuth(req);
-  if (!user) return res.status(401).json({ error: 'Please sign in.' });
-  req.user = user;
+  const auth = currentAuth(req);
+  if (!auth) return res.status(401).json({ error: 'Please sign in.' });
+  if (auth.suspended) return res.status(403).json({ error: 'This account is suspended.' });
+  store.touchSession(auth.tokenHash);
+  req.authRow = auth.row;
+  req.tokenHash = auth.tokenHash;
+  req.sessionId = auth.sessionId;
+  req.user = auth.user;
   return next();
 }
 
-function sessionTokenFor(res, userId) {
+function requireAdmin(req, res, next) {
+  if (req.authRow?.role !== 'admin') return res.status(403).json({ error: 'Admin access is required.' });
+  return next();
+}
+
+function sessionTokenFor(res, userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
-  store.createSession(sha256(token), userId, expiresAt);
+  store.createSession(sha256(token), userId, expiresAt, {
+    userAgent: req?.headers?.['user-agent'] || '',
+    ip: req?.ip || '',
+  });
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -207,15 +303,99 @@ function sessionTokenFor(res, userId) {
   });
 }
 
+function clearSessionCookie(res) {
+  res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: 'lax', secure: COOKIE_SECURE, path: '/' });
+}
+
+function newEmailToken() {
+  const token = crypto.randomBytes(24).toString('base64url');
+  return { token, hash: sha256(token) };
+}
+
+async function sendMailSafe(message, event) {
+  try {
+    const result = await mailer.send(message);
+    if (!result.delivered) logger.warn('mail.not_delivered', { event, mode: result.mode });
+    return result.delivered;
+  } catch (error) {
+    logger.error('mail.failed', { event }, error);
+    return false;
+  }
+}
+
+function resolveVoiceConfig() {
+  const servers = [];
+  const warnings = [];
+  const stunUrls = String(
+    process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302',
+  )
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (stunUrls.length > 0) servers.push({ urls: stunUrls });
+
+  const turnUrls = String(process.env.TURN_URL || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  let turnConfigured = false;
+  if (turnUrls.length > 0) {
+    const validUrls = turnUrls.filter((url) => /^turns?:/i.test(url));
+    if (validUrls.length !== turnUrls.length) {
+      warnings.push('Some TURN URLs are invalid. They must start with turn: or turns:.');
+    }
+    const secret = process.env.TURN_SECRET || '';
+    if (validUrls.length > 0 && secret) {
+      turnConfigured = true;
+    } else if (validUrls.length > 0 && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+      turnConfigured = true;
+    } else if (validUrls.length > 0) {
+      warnings.push('TURN_URL is set but no TURN secret or TURN username/credential is configured.');
+    }
+    if (turnConfigured) {
+      const ttl = Math.min(86_400, Math.max(60, Number(process.env.TURN_TTL_SECONDS) || 3600));
+      servers.push({ kind: 'turn', validUrls, ttl, secret });
+    }
+  } else {
+    warnings.push('No TURN server is configured. Calls may fail on strict networks or mobile data.');
+  }
+  return { servers, turnConfigured, warnings, stunUrls, turnUrls };
+}
+
+function voiceIceServers(user, resolved = resolveVoiceConfig()) {
+  const out = [];
+  if (resolved.stunUrls.length > 0) out.push({ urls: resolved.stunUrls });
+  for (const entry of resolved.servers) {
+    if (entry.kind !== 'turn') continue;
+    if (entry.secret) {
+      const username = `${Math.floor(Date.now() / 1000) + entry.ttl}:${user.id}`;
+      const credential = crypto.createHmac('sha1', entry.secret).update(username).digest('base64');
+      out.push({ urls: entry.validUrls, username, credential });
+    } else if (process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+      out.push({
+        urls: entry.validUrls,
+        username: process.env.TURN_USERNAME,
+        credential: process.env.TURN_CREDENTIAL,
+      });
+    }
+  }
+  return out;
+}
+
 /* ------------------------------- auth -------------------------------- */
 
-app.post('/api/auth/register', (req, res) => {
-  if (!registerLimiter.check(`register:${req.ip || 'unknown'}`)) {
-    return res.status(429).json({ error: 'Too many sign-up tries. Please wait a bit and try again.' });
-  }
+app.post('/api/auth/register', async (req, res) => {
+  if (tooMany(res, `register:${req.ip || 'unknown'}`, limiters.register, 'Too many sign-up tries. Please wait and try again.')) return;
   const username = cleanText(req.body?.username, 20).toLowerCase();
   const displayName = cleanText(req.body?.displayName, 32);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const rawEmail = req.body?.email;
+  let email = null;
+  if (rawEmail != null && rawEmail !== '') {
+    email = cleanEmail(rawEmail);
+    if (!email) return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+  const timezone = normalizeTimeZone(req.body?.timezone) || DEFAULT_TIMEZONE;
 
   if (!/^[a-z0-9_]{3,20}$/.test(username)) {
     return res
@@ -229,32 +409,50 @@ app.post('/api/auth/register', (req, res) => {
   if (store.getUserByUsername(username)) {
     return res.status(409).json({ error: 'That username is already taken.' });
   }
+  if (email && store.getUserByEmail(email)) {
+    return res.status(409).json({ error: 'That email is already used by another account.' });
+  }
 
-  const user = store.createUser({ username, displayName, passwordHash: hashPassword(password) });
-  sessionTokenFor(res, user.id);
+  const user = store.createUser({ username, displayName, passwordHash: hashPassword(password), email, timezone });
+  let emailVerificationSent = false;
+  if (email) {
+    const { token, hash } = newEmailToken();
+    store.setEmailWithVerificationToken(user.id, email, hash, Date.now() + 24 * HOUR);
+    const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
+    emailVerificationSent = await sendMailSafe(
+      {
+        to: email,
+        subject: 'Verify your Wthme email',
+        text: `Welcome to Wthme!\n\nVerify your email address by opening this link within 24 hours:\n${link}\n\nIf you did not create this account, you can ignore this message.`,
+      },
+      'verify-email',
+    );
+  }
+  sessionTokenFor(res, user.id, req);
   broadcastPresence();
-  return res.status(201).json({ user: publicUser(user) });
+  return res.status(201).json({ user: publicUser(user), emailVerificationSent });
 });
 
 app.post('/api/auth/login', (req, res) => {
   const username = cleanText(req.body?.username, 40).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  if (!loginLimiter.check(`login:${req.ip || 'unknown'}:${username}`)) {
-    return res.status(429).json({ error: 'Too many sign-in tries. Please wait 10 minutes and try again.' });
-  }
+  if (tooMany(res, `login:${req.ip || 'unknown'}:${username}`, limiters.login, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
   const user = username ? store.getUserByUsername(username) : null;
 
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: 'Username or password is not correct.' });
   }
-  sessionTokenFor(res, user.id);
+  if (store.isSuspended(user)) {
+    return res.status(403).json({ error: 'This account is suspended. Contact the administrator.' });
+  }
+  sessionTokenFor(res, user.id, req);
   return res.json({ user: publicUser(user) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (token) store.deleteSession(sha256(token));
-  res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: 'lax', secure: COOKIE_SECURE, path: '/' });
+  clearSessionCookie(res);
   return res.json({ ok: true });
 });
 
@@ -262,19 +460,188 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ user: req.user });
 });
 
-app.get('/api/health', (req, res) => {
-  let dbOk = true;
-  try {
-    store.db.prepare('SELECT 1 AS ok').get();
-  } catch {
-    dbOk = false;
+/* -------------------- email verification and recovery ---------------- */
+
+app.post('/api/account/email', requireAuth, async (req, res) => {
+  if (tooMany(res, `email:${req.user.id}`, limiters.emailChange, 'Too many email changes. Please wait and try again.')) return;
+  const email = cleanEmail(req.body?.email);
+  if (!email) return res.status(400).json({ error: 'Please enter a valid email address.' });
+  const existing = store.getUserByEmail(email);
+  if (existing && Number(existing.id) !== req.user.id) {
+    return res.status(409).json({ error: 'That email is already used by another account.' });
   }
-  res.status(dbOk ? 200 : 503).json({
-    ok: dbOk,
-    service: 'wthme',
-    time: new Date().toISOString(),
-    uptimeSeconds: Math.round(process.uptime()),
-  });
+  if (email === (req.authRow.email || null) && req.authRow.email_verified) {
+    return res.json({ email, emailVerified: true, verificationSent: false });
+  }
+  const { token, hash } = newEmailToken();
+  store.setEmailWithVerificationToken(req.user.id, email, hash, Date.now() + 24 * HOUR);
+  const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
+  const verificationSent = await sendMailSafe(
+    {
+      to: email,
+      subject: 'Verify your Wthme email',
+      text: `Verify this email address for your Wthme account by opening this link within 24 hours:\n${link}`,
+    },
+    'verify-email',
+  );
+  return res.json({ email, emailVerified: false, verificationSent });
+});
+
+app.post('/api/account/email/resend', requireAuth, async (req, res) => {
+  if (tooMany(res, `email:${req.user.id}`, limiters.emailChange, 'Too many email requests. Please wait and try again.')) return;
+  const row = store.getUserById(req.user.id);
+  if (!row?.email) return res.status(400).json({ error: 'Add an email address first.' });
+  if (row.email_verified) return res.json({ ok: true, alreadyVerified: true });
+  const { token, hash } = newEmailToken();
+  store.setEmailWithVerificationToken(req.user.id, row.email, hash, Date.now() + 24 * HOUR);
+  const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
+  const verificationSent = await sendMailSafe(
+    {
+      to: row.email,
+      subject: 'Verify your Wthme email',
+      text: `Verify this email address for your Wthme account by opening this link within 24 hours:\n${link}`,
+    },
+    'verify-email',
+  );
+  return res.json({ ok: true, verificationSent });
+});
+
+app.post('/api/auth/verify-email', (req, res) => {
+  if (tooMany(res, `verify:${req.ip || 'unknown'}`, limiters.verifyAttempt, 'Too many tries. Please wait and try again.')) return;
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  if (!token) return res.status(400).json({ error: 'This verification link is not valid.' });
+  const user = store.verifyEmailToken(sha256(token));
+  if (!user) return res.status(400).json({ error: 'This verification link is invalid or has expired.' });
+  return res.json({ ok: true });
+});
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+  if (tooMany(res, `forgot:${req.ip || 'unknown'}`, limiters.forgot, 'Too many reset requests. Please wait and try again.')) return;
+  const email = cleanEmail(req.body?.email);
+  // Always answer the same way so this endpoint does not reveal accounts.
+  const generic = { ok: true, message: 'If an account uses that email, a reset link has been sent.' };
+  if (!email) return res.json(generic);
+  if (!limiters.forgotTarget.check(`forgot:${email}`)) return res.json(generic);
+  const user = store.getUserByEmail(email);
+  if (user && user.email_verified) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    store.setPasswordResetToken(user.id, sha256(token), Date.now() + HOUR);
+    const link = `${cleanBaseUrl(req)}/reset-password?token=${encodeURIComponent(token)}`;
+    await sendMailSafe(
+      {
+        to: user.email,
+        subject: 'Reset your Wthme password',
+        text: `Someone asked to reset the password for your Wthme account.\n\nOpen this link within 1 hour to choose a new password:\n${link}\n\nIf this was not you, ignore this message. Your password has not changed.`,
+      },
+      'password-reset',
+    );
+  }
+  return res.json(generic);
+});
+
+app.get('/api/auth/reset-password/:token', (req, res) => {
+  const token = String(req.params.token || '');
+  if (token.length < 16 || !store.findPasswordResetUser(sha256(token))) {
+    return res.status(400).json({ valid: false, error: 'This reset link is invalid or has expired.' });
+  }
+  return res.json({ valid: true });
+});
+
+app.post('/api/auth/reset-password', (req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+  if (token.length < 16) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+  }
+  const userId = store.consumePasswordReset(sha256(token), hashPassword(password));
+  if (!userId) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+  store.deleteAllUserSessions(userId);
+  return res.json({ ok: true });
+});
+
+app.post('/api/account/password', requireAuth, (req, res) => {
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+  if (req.authRow.password_hash) {
+    if (!verifyPassword(currentPassword, req.authRow.password_hash)) {
+      return res.status(400).json({ error: 'Current password is not correct.' });
+    }
+  }
+  store.updatePasswordHash(req.user.id, hashPassword(newPassword));
+  const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
+  return res.json({ ok: true, revokedOtherSessions: revoked });
+});
+
+/* ------------------------- sessions / devices ------------------------ */
+
+app.get('/api/account/sessions', requireAuth, (req, res) => {
+  const sessions = store.listSessions(req.user.id).map((session) => ({
+    ...session,
+    current: session.id === req.sessionId,
+  }));
+  res.json({ sessions });
+});
+
+app.delete('/api/account/sessions/others', requireAuth, (req, res) => {
+  const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
+  return res.json({ ok: true, revoked });
+});
+
+app.delete('/api/account/sessions/:id', requireAuth, (req, res) => {
+  const removed = store.deleteSessionByPublicId(req.user.id, String(req.params.id));
+  if (!removed) return res.status(404).json({ error: 'Session not found.' });
+  if (req.params.id === req.sessionId) clearSessionCookie(res);
+  return res.json({ ok: true, signedOutCurrent: req.params.id === req.sessionId });
+});
+
+app.delete('/api/account/sessions', requireAuth, (req, res) => {
+  const revoked = store.deleteAllUserSessions(req.user.id);
+  clearSessionCookie(res);
+  return res.json({ ok: true, revoked });
+});
+
+/* --------------------- export and delete account --------------------- */
+
+app.get('/api/account/export', requireAuth, (req, res) => {
+  const data = store.exportUserData(req.user.id);
+  if (!data) return res.status(404).json({ error: 'Account not found.' });
+  res.setHeader('Content-Disposition', `attachment; filename="wthme-export-${req.user.username}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json(data);
+});
+
+app.delete('/api/account', requireAuth, (req, res) => {
+  const confirmation = cleanText(req.body?.confirmation, 40).toLowerCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (confirmation !== req.authRow.username.toLowerCase()) {
+    return res.status(400).json({ error: 'Type your username exactly to confirm account deletion.' });
+  }
+  if (req.authRow.password_hash) {
+    if (!verifyPassword(password, req.authRow.password_hash)) {
+      return res.status(400).json({ error: 'Password is not correct.' });
+    }
+  }
+  const userId = req.user.id;
+  const client = clientsByUser.get(userId);
+  if (client) {
+    try {
+      client.ws.close(4001, 'Account deleted');
+    } catch {
+      // Already closed.
+    }
+    cleanupClient(client);
+  }
+  store.deleteUserAccount(userId);
+  clearSessionCookie(res);
+  broadcastLobby();
+  broadcastPresence();
+  return res.json({ ok: true });
 });
 
 /* --------------------------- Google / GitHub sign-in ------------------ */
@@ -287,7 +654,7 @@ function oauthReady(provider) {
 }
 
 function oauthBaseUrl(req) {
-  if (OAUTH_APP_URL) return OAUTH_APP_URL;
+  if (APP_URL) return APP_URL;
   return `${req.protocol}://${req.get('host')}`;
 }
 
@@ -412,7 +779,12 @@ function resolveOAuthUser(provider, profile) {
       if (existingId && existingId !== profile.providerId) {
         throw new OAuthUserError('This email is already linked to a different sign-in.');
       }
-      return store.linkOAuth(byEmail.id, provider, profile.providerId, profile.email, profile.avatar);
+      const linkedUser = store.linkOAuth(byEmail.id, provider, profile.providerId, profile.email, profile.avatar);
+      // A provider-verified email proves ownership of the address.
+      if (byEmail.email && byEmail.email.toLowerCase() === profile.email.toLowerCase() && !byEmail.email_verified) {
+        store.verifyEmailTokenDirect?.(byEmail.id);
+      }
+      return linkedUser;
     }
   }
 
@@ -421,6 +793,7 @@ function resolveOAuthUser(provider, profile) {
     username,
     displayName: cleanText(profile.name, 32) || username,
     email: profile.email,
+    emailVerified: Boolean(profile.email),
     provider,
     providerId: profile.providerId,
     avatar: profile.avatar,
@@ -497,11 +870,14 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
         ? await fetchGoogleProfile(code, redirectUri, config)
         : await fetchGithubProfile(code, redirectUri, config);
     const user = resolveOAuthUser(provider, profile);
-    sessionTokenFor(res, user.id);
+    if (store.isSuspended(user)) {
+      return oauthErrorRedirect(res, 'This account is suspended. Contact the administrator.');
+    }
+    sessionTokenFor(res, user.id, req);
     broadcastPresence();
     return res.redirect('/');
   } catch (error) {
-    console.error(`${config.label} sign-in error:`, error?.message || error);
+    logger.error('oauth.failed', { provider }, error);
     return oauthErrorRedirect(
       res,
       error instanceof OAuthUserError
@@ -522,6 +898,13 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   const displayName =
     req.body?.displayName !== undefined ? cleanText(req.body.displayName, 32) : current.display_name;
   let avatar = current.avatar ?? null;
+  let timezone = current.timezone;
+
+  if (req.body?.timezone !== undefined) {
+    const nextZone = normalizeTimeZone(req.body.timezone);
+    if (!nextZone) return res.status(400).json({ error: 'Choose a valid timezone.' });
+    timezone = nextZone;
+  }
 
   if (req.body?.avatar !== undefined) {
     if (req.body.avatar === null || req.body.avatar === '') {
@@ -555,7 +938,7 @@ app.patch('/api/profile', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Send hideFromCompare as true or false.' });
   }
 
-  store.updateUserProfile(req.user.id, { username, displayName, avatar });
+  store.updateUserProfile(req.user.id, { username, displayName, avatar, timezone });
   if (req.body?.hideFromCompare !== undefined) {
     store.setUserPrivacy(req.user.id, { hideFromCompare: req.body.hideFromCompare });
   }
@@ -567,12 +950,12 @@ app.patch('/api/profile', requireAuth, (req, res) => {
 /* ----------------------------- dashboard ----------------------------- */
 
 app.get('/api/dashboard', requireAuth, (req, res) => {
-  res.json(store.getDashboard(req.user.id));
+  res.json(store.getDashboard(req.user.id, new Date(), req.user.timezone));
 });
 
 app.get('/api/stats/daily', requireAuth, (req, res) => {
   const days = Number(req.query.days) || 7;
-  res.json(store.getDailyStats(req.user.id, days));
+  res.json(store.getDailyStats(req.user.id, days, new Date(), req.user.timezone));
 });
 
 /* ------------------------------- tasks ------------------------------- */
@@ -607,15 +990,17 @@ app.patch('/api/tasks/:id', requireAuth, (req, res) => {
     store.updateTaskTitle(req.user.id, taskId, title);
   }
 
-  const task = wantsDone ? store.setTaskDone(req.user.id, taskId, req.body.done) : store.getTask(req.user.id, taskId);
-  return res.json({ task, dashboard: store.getDashboard(req.user.id) });
+  const task = wantsDone
+    ? store.setTaskDone(req.user.id, taskId, req.body.done, new Date(), req.user.timezone)
+    : store.getTask(req.user.id, taskId);
+  return res.json({ task, dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone) });
 });
 
 app.delete('/api/tasks/:id', requireAuth, (req, res) => {
   const taskId = Number(req.params.id);
   const removed = Number.isInteger(taskId) ? store.removeTask(req.user.id, taskId) : false;
   if (!removed) return res.status(404).json({ error: 'Task not found.' });
-  return res.json({ ok: true, dashboard: store.getDashboard(req.user.id) });
+  return res.json({ ok: true, dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone) });
 });
 
 /* --------------------------- focus sessions -------------------------- */
@@ -641,8 +1026,13 @@ app.post('/api/sessions', requireAuth, (req, res) => {
     if (task) taskId = task.id;
   }
 
-  const session = store.logFocusSession(req.user.id, taskId, seconds);
-  return res.status(201).json({ session, dashboard: store.getDashboard(req.user.id) });
+  const session = store.logFocusSession(req.user.id, taskId, seconds, new Date(), {
+    timeZone: req.user.timezone,
+  });
+  return res.status(201).json({
+    session,
+    dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone),
+  });
 });
 
 /* ----------------------------- leaderboard --------------------------- */
@@ -659,48 +1049,577 @@ app.get('/api/leaderboard', requireAuth, (req, res) => {
   res.json({ range, rows });
 });
 
-/* -------------------------------- chat ------------------------------- */
+/* ----------------------- blocks, reports, moderation ----------------- */
 
-app.get('/api/chat/messages', requireAuth, (req, res) => {
-  const withParam = String(req.query.with ?? 'group');
-  let recipientId = null;
+app.get('/api/blocks', requireAuth, (req, res) => {
+  res.json({ blocked: store.listBlockedUsers(req.user.id) });
+});
 
-  if (withParam !== 'group') {
-    recipientId = Number(withParam);
-    if (!Number.isInteger(recipientId) || recipientId < 1) {
-      return res.status(400).json({ error: 'Choose a friend or the group chat.' });
+app.post('/api/blocks', requireAuth, (req, res) => {
+  const targetId = Number(req.body?.userId);
+  if (!Number.isInteger(targetId) || targetId < 1 || targetId === req.user.id) {
+    return res.status(400).json({ error: 'Choose a person to block.' });
+  }
+  if (!store.getUserById(targetId)) return res.status(404).json({ error: 'That person no longer has an account.' });
+  store.blockUser(req.user.id, targetId);
+  broadcastPresence();
+  return res.json({ ok: true });
+});
+
+app.delete('/api/blocks/:userId', requireAuth, (req, res) => {
+  const targetId = Number(req.params.userId);
+  if (!Number.isInteger(targetId)) return res.status(400).json({ error: 'Choose a person to unblock.' });
+  store.unblockUser(req.user.id, targetId);
+  broadcastPresence();
+  return res.json({ ok: true });
+});
+
+const REPORT_REASONS = ['spam', 'harassment', 'abuse', 'inappropriate', 'impersonation', 'other'];
+
+app.post('/api/reports', requireAuth, (req, res) => {
+  if (tooMany(res, `report:${req.user.id}`, limiters.report, 'Too many reports. Please wait and try again.')) return;
+  const targetType = String(req.body?.targetType || '');
+  if (!['user', 'message', 'room'].includes(targetType)) {
+    return res.status(400).json({ error: 'Choose what you want to report.' });
+  }
+  const reason = String(req.body?.reason || '');
+  if (!REPORT_REASONS.includes(reason)) {
+    return res.status(400).json({ error: 'Choose a reason for the report.' });
+  }
+  const details = cleanText(req.body?.details, 500);
+  const rawId = req.body?.targetId;
+  let targetId = '';
+
+  if (targetType === 'user') {
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || id === req.user.id || !store.getUserById(id)) {
+      return res.status(404).json({ error: 'That person was not found.' });
     }
-    if (recipientId === req.user.id) {
-      return res.status(400).json({ error: 'Choose a friend to message.' });
+    targetId = String(id);
+  } else if (targetType === 'message') {
+    const id = Number(rawId);
+    const message = Number.isInteger(id) ? store.getMessage(id) : null;
+    if (!message) return res.status(404).json({ error: 'That message was not found.' });
+    // Reporter must be able to see the message: room member, or DM participant.
+    let allowed = false;
+    if (message.roomId != null) {
+      const membership = store.getMembership(message.roomId, req.user.id);
+      allowed = Boolean(membership && !membership.banned);
+    } else if (message.recipientId != null) {
+      allowed = message.senderId === req.user.id || message.recipientId === req.user.id;
     }
-    if (!store.getUserById(recipientId)) {
-      return res.status(404).json({ error: 'That person no longer has an account.' });
+    if (!allowed) return res.status(404).json({ error: 'That message was not found.' });
+    targetId = String(id);
+  } else {
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || !store.getRoomForUser(id, req.user.id)) {
+      return res.status(404).json({ error: 'That room was not found.' });
     }
+    targetId = String(id);
   }
 
-  return res.json({ messages: store.listMessages(req.user.id, recipientId) });
+  const report = store.createReport({
+    reporterId: req.user.id,
+    targetType,
+    targetId,
+    reason,
+    details,
+  });
+  return res.status(201).json({ ok: true, reportId: report.id });
+});
+
+app.get('/api/admin/reports', requireAuth, requireAdmin, (req, res) => {
+  const status = ['open', 'actioned', 'dismissed'].includes(String(req.query.status))
+    ? String(req.query.status)
+    : null;
+  res.json({ reports: store.listReports({ status }) });
+});
+
+function deriveReportTarget(report, body) {
+  if (report.targetType === 'user') {
+    const id = Number(report.targetId);
+    return { userId: Number.isInteger(id) ? id : null, roomId: null, message: null };
+  }
+  if (report.targetType === 'message') {
+    const message = store.getMessage(Number(report.targetId));
+    return {
+      userId: message ? message.senderId : null,
+      roomId: message?.roomId ?? null,
+      message,
+    };
+  }
+  if (body?.userId != null) {
+    const id = Number(body.userId);
+    return { userId: Number.isInteger(id) ? id : null, roomId: Number(report.targetId) || null, message: null };
+  }
+  return { userId: null, roomId: Number(report.targetId) || null, message: null };
+}
+
+function kickClientFromRoom(roomId, userId, reason) {
+  const client = clientsByUser.get(userId);
+  if (!client || client.roomId !== roomId) return;
+  const presence = roomPresence.get(roomId);
+  if (client.callKey === `room:${roomId}`) leaveCall(client);
+  client.roomId = null;
+  if (presence) presence.delete(userId);
+  send(client.ws, { type: 'room.removed', roomId, reason });
+  broadcastRoomState(roomId);
+  broadcastLobby();
+  broadcastCalls();
+}
+
+function disconnectUser(userId, code, reason) {
+  store.deleteAllUserSessions(userId);
+  const client = clientsByUser.get(userId);
+  if (!client) return;
+  try {
+    client.ws.close(code, reason);
+  } catch {
+    // Already closed.
+  }
+  cleanupClient(client);
+}
+
+app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
+  const reportId = Number(req.params.id);
+  const report = Number.isInteger(reportId) ? store.getReport(reportId) : null;
+  if (!report) return res.status(404).json({ error: 'Report not found.' });
+  const action = String(req.body?.action || '');
+  const notes = cleanText(req.body?.notes, 300);
+  const target = deriveReportTarget(report, req.body);
+  let status = 'actioned';
+  let resolution = notes || action;
+
+  switch (action) {
+    case 'dismiss': {
+      status = 'dismissed';
+      resolution = notes || 'Dismissed';
+      break;
+    }
+    case 'delete_message': {
+      if (report.targetType !== 'message' || !target.message) {
+        return res.status(400).json({ error: 'This report is not about a message.' });
+      }
+      store.softDeleteMessage(target.message.id, req.user.id);
+      resolution = notes || 'Message removed';
+      break;
+    }
+    case 'suspend_user': {
+      if (!target.userId) return res.status(400).json({ error: 'No user is attached to this report.' });
+      const days = Math.min(365, Math.max(1, Number(req.body?.days) || 7));
+      const until = new Date(Date.now() + days * 24 * HOUR).toISOString();
+      store.suspendUser(target.userId, until, notes || `Report #${report.id}`);
+      disconnectUser(target.userId, 4003, 'Account suspended');
+      resolution = notes || `Suspended for ${days} days`;
+      break;
+    }
+    case 'ban_from_room': {
+      const roomId = Number(req.body?.roomId ?? target.roomId);
+      const userId = target.userId ?? Number(req.body?.userId);
+      if (!Number.isInteger(roomId) || !Number.isInteger(userId)) {
+        return res.status(400).json({ error: 'Choose a room and a user to ban.' });
+      }
+      store.banRoomMember(roomId, userId, req.user.id, notes || `Report #${report.id}`);
+      kickClientFromRoom(roomId, userId, 'You are banned from this room.');
+      resolution = notes || 'Banned from room';
+      break;
+    }
+    case 'remove_from_room': {
+      const roomId = Number(req.body?.roomId ?? target.roomId);
+      const userId = target.userId ?? Number(req.body?.userId);
+      if (!Number.isInteger(roomId) || !Number.isInteger(userId)) {
+        return res.status(400).json({ error: 'Choose a room and a user to remove.' });
+      }
+      store.removeRoomMember(roomId, userId);
+      kickClientFromRoom(roomId, userId, 'You were removed from this room.');
+      resolution = notes || 'Removed from room';
+      break;
+    }
+    case 'resolve': {
+      break;
+    }
+    default:
+      return res.status(400).json({ error: 'Choose a moderation action.' });
+  }
+
+  const updated = store.updateReport(report.id, {
+    status,
+    reviewedBy: req.user.id,
+    resolution,
+  });
+  store.addModerationLog({
+    adminId: req.user.id,
+    action,
+    targetType: report.targetType,
+    targetId: report.targetId,
+    notes: resolution,
+  });
+  broadcastPresence();
+  broadcastLobby();
+  return res.json({ report: updated });
+});
+
+app.post('/api/admin/users/:id/suspend', requireAuth, requireAdmin, (req, res) => {
+  const userId = Number(req.params.id);
+  const target = Number.isInteger(userId) ? store.getUserById(userId) : null;
+  if (!target) return res.status(404).json({ error: 'User not found.' });
+  if (target.role === 'admin') return res.status(400).json({ error: 'Admins cannot be suspended.' });
+  const days = Math.min(365, Math.max(1, Number(req.body?.days) || 7));
+  const until = new Date(Date.now() + days * 24 * HOUR).toISOString();
+  const reason = cleanText(req.body?.reason, 300) || 'Moderation action';
+  store.suspendUser(userId, until, reason);
+  disconnectUser(userId, 4003, 'Account suspended');
+  store.addModerationLog({ adminId: req.user.id, action: 'suspend_user', targetType: 'user', targetId: userId, notes: reason });
+  return res.json({ ok: true, suspendedUntil: until });
+});
+
+app.post('/api/admin/users/:id/unsuspend', requireAuth, requireAdmin, (req, res) => {
+  const userId = Number(req.params.id);
+  const target = Number.isInteger(userId) ? store.getUserById(userId) : null;
+  if (!target) return res.status(404).json({ error: 'User not found.' });
+  store.unsuspendUser(userId);
+  store.addModerationLog({ adminId: req.user.id, action: 'unsuspend_user', targetType: 'user', targetId: userId, notes: '' });
+  return res.json({ ok: true });
+});
+
+/* ------------------------------- chat -------------------------------- */
+
+app.get('/api/chat/messages', requireAuth, (req, res) => {
+  const withParam = String(req.query.with ?? '');
+  if (!withParam || withParam === 'group') {
+    return res.status(400).json({ error: 'Group chat is now room chat. Open a room to read its messages.' });
+  }
+  const recipientId = Number(withParam);
+  if (!Number.isInteger(recipientId) || recipientId < 1) {
+    return res.status(400).json({ error: 'Choose a friend to message.' });
+  }
+  if (recipientId === req.user.id) {
+    return res.status(400).json({ error: 'Choose a friend to message.' });
+  }
+  if (!store.getUserById(recipientId)) {
+    return res.status(404).json({ error: 'That person no longer has an account.' });
+  }
+  if (store.isBlockedBetween(req.user.id, recipientId)) {
+    return res.status(403).json({ error: 'You cannot message this person.' });
+  }
+  return res.json({ messages: store.listDmMessages(req.user.id, recipientId) });
 });
 
 /* ------------------------------- rooms ------------------------------- */
 
+function roomForMember(roomId, userId, res, { allowPublicNonMember = false } = {}) {
+  const room = store.getRoomForUser(roomId, userId);
+  if (!room) {
+    res.status(404).json({ error: 'Room not found.' });
+    return null;
+  }
+  const membership = store.getMembership(roomId, userId);
+  const active = membership && !membership.banned;
+  if (!active && !(allowPublicNonMember && room.visibility === 'public')) {
+    res.status(403).json({ error: 'Join this room first.' });
+    return null;
+  }
+  return { room, membership: active ? membership : null };
+}
+
 app.get('/api/rooms', requireAuth, (req, res) => {
-  res.json({ rooms: store.listRooms() });
+  res.json({ rooms: store.listRoomsForUser(req.user.id) });
 });
 
 app.post('/api/rooms', requireAuth, (req, res) => {
+  if (tooMany(res, `room:${req.user.id}`, limiters.roomCreate, 'Too many rooms created. Please wait and try again.')) return;
   const name = cleanText(req.body?.name, 40);
   if (!name) return res.status(400).json({ error: 'Please enter a room name.' });
-  const room = store.createRoom(name, req.user.id);
+  const visibility = req.body?.visibility === 'private' ? 'private' : 'public';
+  const room = store.createRoom(name, req.user.id, visibility);
   broadcastLobby();
-  return res.status(201).json({ room });
+  return res.status(201).json({ room: store.getRoomForUser(room.id, req.user.id) });
+});
+
+app.get('/api/rooms/:id', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
+  const access = roomForMember(roomId, req.user.id, res, { allowPublicNonMember: true });
+  if (!access) return;
+  const { room, membership } = access;
+  const payload = { ...room, role: membership?.role ?? null, isMember: Boolean(membership) };
+  if (membership) {
+    const includeBanned = membership.role === 'owner' || membership.role === 'moderator';
+    payload.members = store.listRoomMembers(roomId, { includeBanned });
+  }
+  return res.json({ room: payload });
+});
+
+app.patch('/api/rooms/:id', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (!['owner', 'moderator'].includes(access.membership.role)) {
+    return res.status(403).json({ error: 'Only the room owner or a moderator can change room settings.' });
+  }
+  const updates = {};
+  if (req.body?.name !== undefined) {
+    const name = cleanText(req.body.name, 40);
+    if (!name) return res.status(400).json({ error: 'Please enter a room name.' });
+    updates.name = name;
+  }
+  if (req.body?.visibility !== undefined) {
+    if (!['public', 'private'].includes(req.body.visibility)) {
+      return res.status(400).json({ error: 'Visibility must be public or private.' });
+    }
+    updates.visibility = req.body.visibility;
+  }
+  if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update.' });
+  const updated = store.updateRoom(roomId, updates);
+  broadcastRoomState(roomId);
+  broadcastLobby();
+  return res.json({ room: { ...updated, role: access.membership.role } });
+});
+
+app.delete('/api/rooms/:id', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (access.membership.role !== 'owner') {
+    return res.status(403).json({ error: 'Only the room owner can delete this room.' });
+  }
+  const presence = roomPresence.get(roomId);
+  if (presence) {
+    for (const client of [...presence.values()]) {
+      if (client.callKey === `room:${roomId}`) leaveCall(client);
+      client.roomId = null;
+      send(client.ws, { type: 'room.deleted', roomId });
+    }
+    roomPresence.delete(roomId);
+  }
+  store.deleteRoom(roomId);
+  broadcastLobby();
+  broadcastCalls();
+  return res.json({ ok: true });
+});
+
+app.post('/api/rooms/:id/join', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const room = Number.isInteger(roomId) ? store.getRoom(roomId) : null;
+  if (!room) return res.status(404).json({ error: 'Room not found.' });
+  if (room.visibility !== 'public') {
+    return res.status(403).json({ error: 'This room is private. Use an invite link to join.' });
+  }
+  const result = store.joinRoom(roomId, req.user.id);
+  if (result.error === 'banned') return res.status(403).json({ error: 'You are banned from this room.' });
+  if (result.joined) {
+    broadcastLobby();
+    broadcastPresence();
+  }
+  return res.json({ room: store.getRoomForUser(roomId, req.user.id), joined: result.joined });
+});
+
+app.post('/api/rooms/:id/leave', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
+  const result = store.leaveRoom(roomId, req.user.id);
+  if (result.error === 'owner') {
+    return res.status(400).json({ error: 'Transfer ownership or delete the room before leaving.' });
+  }
+  if (!result.removed) return res.status(404).json({ error: 'You are not a member of this room.' });
+  const client = clientsByUser.get(req.user.id);
+  if (client && client.roomId === roomId) removeFromRoom(client);
+  broadcastLobby();
+  broadcastPresence();
+  return res.json({ ok: true });
+});
+
+app.get('/api/rooms/:id/members', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  const includeBanned = ['owner', 'moderator'].includes(access.membership.role);
+  return res.json({ members: store.listRoomMembers(roomId, { includeBanned }) });
+});
+
+app.patch('/api/rooms/:id/members/:userId', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const targetId = Number(req.params.userId);
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (access.membership.role !== 'owner') {
+    return res.status(403).json({ error: 'Only the room owner can change member roles.' });
+  }
+  const role = String(req.body?.role || '');
+  if (!['moderator', 'member'].includes(role)) {
+    return res.status(400).json({ error: 'Role must be moderator or member.' });
+  }
+  const updated = store.setMemberRole(roomId, targetId, role);
+  if (!updated) return res.status(400).json({ error: 'That member cannot be changed.' });
+  broadcastRoomState(roomId);
+  return res.json({ membership: updated });
+});
+
+app.delete('/api/rooms/:id/members/:userId', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const targetId = Number(req.params.userId);
+  if (!Number.isInteger(targetId)) return res.status(404).json({ error: 'Member not found.' });
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  const actorRole = access.membership.role;
+  if (!['owner', 'moderator'].includes(actorRole)) {
+    return res.status(403).json({ error: 'Only the room owner or a moderator can remove members.' });
+  }
+  const target = store.getMembership(roomId, targetId);
+  if (!target || target.banned) return res.status(404).json({ error: 'That member was not found.' });
+  if (target.role === 'owner') return res.status(403).json({ error: 'The room owner cannot be removed.' });
+  if (actorRole === 'moderator' && target.role !== 'member') {
+    return res.status(403).json({ error: 'A moderator can only remove regular members.' });
+  }
+  store.removeRoomMember(roomId, targetId);
+  kickClientFromRoom(roomId, targetId, 'You were removed from this room.');
+  broadcastRoomState(roomId);
+  broadcastLobby();
+  return res.json({ ok: true });
+});
+
+app.post('/api/rooms/:id/members/:userId/ban', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const targetId = Number(req.params.userId);
+  if (!Number.isInteger(targetId) || !store.getUserById(targetId)) {
+    return res.status(404).json({ error: 'That person was not found.' });
+  }
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  const actorRole = access.membership.role;
+  if (!['owner', 'moderator'].includes(actorRole)) {
+    return res.status(403).json({ error: 'Only the room owner or a moderator can ban members.' });
+  }
+  const target = store.getMembership(roomId, targetId);
+  if (target?.role === 'owner' || Number(access.room.ownerId) === targetId) {
+    return res.status(403).json({ error: 'The room owner cannot be banned.' });
+  }
+  if (target?.role === 'moderator' && actorRole !== 'owner') {
+    return res.status(403).json({ error: 'Only the room owner can ban a moderator.' });
+  }
+  const banned = req.body?.banned !== false;
+  if (banned) {
+    const reason = cleanText(req.body?.reason, 200);
+    const result = store.banRoomMember(roomId, targetId, req.user.id, reason);
+    if (!result) return res.status(400).json({ error: 'That person cannot be banned.' });
+    kickClientFromRoom(roomId, targetId, 'You are banned from this room.');
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return res.json({ banned: true, membership: result });
+  }
+  const unbanned = store.unbanRoomMember(roomId, targetId);
+  if (!unbanned) return res.status(400).json({ error: 'That person is not banned.' });
+  broadcastLobby();
+  return res.json({ banned: false, membership: unbanned });
+});
+
+app.post('/api/rooms/:id/transfer', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (access.membership.role !== 'owner') {
+    return res.status(403).json({ error: 'Only the room owner can transfer ownership.' });
+  }
+  const targetId = Number(req.body?.userId);
+  if (!Number.isInteger(targetId) || !store.getMembership(roomId, targetId) || store.getMembership(roomId, targetId).banned) {
+    return res.status(400).json({ error: 'Choose an active member of this room.' });
+  }
+  const room = store.transferRoomOwnership(roomId, targetId);
+  if (!room) return res.status(400).json({ error: 'Could not transfer ownership.' });
+  broadcastRoomState(roomId);
+  broadcastLobby();
+  return res.json({ room });
+});
+
+/* ------------------------------ invites ------------------------------ */
+
+app.post('/api/rooms/:id/invites', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (!['owner', 'moderator'].includes(access.membership.role)) {
+    return res.status(403).json({ error: 'Only the room owner or a moderator can make invite links.' });
+  }
+  if (tooMany(res, `invite:${req.user.id}`, limiters.inviteCreate, 'Too many invite links. Please wait and try again.')) return;
+  const expiresInHours = Math.min(24 * 30, Math.max(1, Number(req.body?.expiresInHours) || 24));
+  let maxUses = null;
+  if (req.body?.maxUses != null && req.body.maxUses !== '') {
+    const value = Number(req.body.maxUses);
+    if (!Number.isInteger(value) || value < 1 || value > 1000) {
+      return res.status(400).json({ error: 'Maximum uses must be between 1 and 1000.' });
+    }
+    maxUses = value;
+  }
+  const result = store.createRoomInvite(roomId, req.user.id, {
+    expiresAt: Date.now() + expiresInHours * HOUR,
+    maxUses,
+  });
+  return res.status(201).json({ invite: result.invite, token: result.token });
+});
+
+app.get('/api/rooms/:id/invites', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (!['owner', 'moderator'].includes(access.membership.role)) {
+    return res.status(403).json({ error: 'Only the room owner or a moderator can see invite links.' });
+  }
+  const invites = store.listRoomInvites(roomId).map((invite) => ({
+    ...invite,
+    active: store.isInviteUsable(invite),
+  }));
+  return res.json({ invites });
+});
+
+app.delete('/api/rooms/:id/invites/:inviteId', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  const inviteId = Number(req.params.inviteId);
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  if (!['owner', 'moderator'].includes(access.membership.role)) {
+    return res.status(403).json({ error: 'Only the room owner or a moderator can revoke invite links.' });
+  }
+  if (!Number.isInteger(inviteId) || !store.revokeRoomInvite(roomId, inviteId)) {
+    return res.status(404).json({ error: 'Invite not found or already revoked.' });
+  }
+  return res.json({ ok: true });
+});
+
+app.post('/api/invites/:token/accept', requireAuth, (req, res) => {
+  if (tooMany(res, `invite-accept:${req.user.id}`, limiters.inviteAttempt, 'Too many invite tries. Please wait and try again.')) return;
+  const result = store.acceptRoomInvite(String(req.params.token || ''), req.user.id);
+  if (result.error === 'banned') return res.status(403).json({ error: 'You are banned from this room.' });
+  if (result.error) return res.status(404).json({ error: 'This invite link is invalid, expired, or already used up.' });
+  if (result.joined) {
+    broadcastLobby();
+    broadcastPresence();
+  }
+  return res.json({ room: result.room, joined: result.joined });
+});
+
+app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
+  if (tooMany(res, `room-msgs:${req.user.id}`, limiters.roomMessages, 'Too many requests. Please wait a moment.')) return;
+  const access = roomForMember(roomId, req.user.id, res);
+  if (!access) return;
+  return res.json({ messages: store.listRoomMessages(roomId) });
 });
 
 /* ----------------------------- learning log -------------------------- */
 
 function cleanDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T12:00:00`);
-  if (Number.isNaN(date.getTime()) || store.dayKey(date) !== value) return null;
+  const date = new Date(`${value}T12:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+    return null;
+  }
   return value;
 }
 
@@ -712,7 +1631,7 @@ app.get('/api/activity/summary', requireAuth, (req, res) => {
   const range = ['week', 'month', 'all'].includes(String(req.query.range))
     ? String(req.query.range)
     : 'week';
-  res.json(store.getActivitySummary(req.user.id, range));
+  res.json(store.getActivitySummary(req.user.id, range, new Date(), req.user.timezone));
 });
 
 app.post('/api/activity', requireAuth, (req, res) => {
@@ -727,7 +1646,7 @@ app.post('/api/activity', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Enter a time between 1 minute and 12 hours.' });
   }
 
-  const today = store.dayKey();
+  const today = store.dayKey(new Date(), req.user.timezone);
   let day = today;
   if (req.body?.day != null && req.body.day !== '') {
     const parsed = cleanDay(req.body.day);
@@ -815,6 +1734,7 @@ app.delete('/api/share', requireAuth, (req, res) => {
 });
 
 app.post('/api/tracker/token', requireAuth, (req, res) => {
+  if (tooMany(res, `tracker-token:${req.user.id}`, limiters.trackerToken, 'Too many token changes. Please wait and try again.')) return;
   if (req.body?.revoke === true) {
     store.revokeTrackerToken(req.user.id);
     return res.json({ trackerToken: null, trackerTokenSet: false });
@@ -842,15 +1762,14 @@ app.post('/api/tracker/activity', (req, res) => {
       : '';
   const user = store.getUserByTrackerToken(token);
   if (!user) return res.status(401).json({ error: 'Tracker token is not correct.' });
-  if (!trackerLimiter.check(`tracker:${user.id}`)) {
-    return res.status(429).json({ error: 'Too many tracker updates. Please wait a minute.' });
-  }
+  if (tooMany(res, `tracker:${user.id}`, limiters.tracker, 'Too many tracker updates. Please wait a minute.')) return;
 
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 100) : [];
   if (entries.length === 0) return res.json({ saved: 0, skipped: 0 });
 
   const nowMs = Date.now();
   const earliestMs = nowMs - 24 * 60 * 60 * 1000;
+  const userTz = normalizeTimeZone(user.timezone) || DEFAULT_TIMEZONE;
   let saved = 0;
   let skipped = 0;
   let requestSeconds = 0;
@@ -928,7 +1847,7 @@ app.post('/api/tracker/activity', (req, res) => {
       name,
       topic: cleanText(item?.topic ?? item?.title, 120) || name,
       seconds: rawSeconds,
-      day: store.dayKey(new Date(startMs)),
+      day: store.dayKey(new Date(startMs), userTz),
       source: 'tracker',
     });
     store.recordTrackerEvent({
@@ -949,40 +1868,29 @@ app.post('/api/tracker/activity', (req, res) => {
 
 /* ----------------------------- voice config -------------------------- */
 
-function voiceIceServers(user) {
-  const servers = [];
-  const stunUrls = String(
-    process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302',
-  )
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (stunUrls.length > 0) servers.push({ urls: stunUrls });
-
-  const turnUrls = String(process.env.TURN_URL || '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  if (turnUrls.length > 0) {
-    const secret = process.env.TURN_SECRET || '';
-    const ttl = Math.min(86_400, Math.max(60, Number(process.env.TURN_TTL_SECONDS) || 3600));
-    if (secret) {
-      // Short-lived TURN credentials (coturn REST API style).
-      const username = `${Math.floor(Date.now() / 1000) + ttl}:${user.id}`;
-      const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
-      servers.push({ urls: turnUrls, username, credential });
-    } else if (process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
-      servers.push({ urls: turnUrls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
-    }
-  }
-  return servers;
-}
-
 app.get('/api/voice/config', requireAuth, (req, res) => {
-  res.json({ iceServers: voiceIceServers(req.user) });
+  const resolved = resolveVoiceConfig();
+  res.json({
+    iceServers: voiceIceServers(req.user, resolved),
+    turnConfigured: resolved.turnConfigured,
+    warnings: resolved.warnings,
+  });
 });
 
-app.get('/api/public/share/:token', (req, res) => {
+app.get('/api/voice/diagnostics', requireAuth, (req, res) => {
+  const resolved = resolveVoiceConfig();
+  res.json({
+    turnConfigured: resolved.turnConfigured,
+    stunCount: resolved.stunUrls.length,
+    turnUrlCount: resolved.turnUrls.length,
+    warnings: resolved.warnings,
+  });
+});
+
+app.get('/api/public/share/:token', (req, res, next) => {
+  if (tooMany(res, `share:${req.ip || 'unknown'}`, limiters.publicShare, 'Too many requests. Please wait a moment.')) return;
+  return next();
+}, (req, res) => {
   const data = store.getPublicShare(String(req.params.token));
   if (!data) return res.status(404).json({ error: 'This stats link is not active.' });
   return res.json(data);
@@ -999,7 +1907,7 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
 /** roomId -> Map<userId, client> (people currently inside a study room) */
 const roomPresence = new Map();
-/** callKey -> Map<userId, client> (room calls, group call, or one private call) */
+/** callKey -> Map<userId, client> (room calls or one private call) */
 const callPresence = new Map();
 /** userId -> client (one live tab per person) */
 const clientsByUser = new Map();
@@ -1027,35 +1935,38 @@ function publicPeer(client) {
 }
 
 function publicMember(client, roomId) {
+  const membership = store.getMembership(roomId, client.userId);
   return {
     ...publicPeer(client),
+    role: membership?.role ?? 'member',
     voice: client.callKey === `room:${roomId}`,
     speaking: Boolean(client.speaking),
     status: client.status,
   };
 }
 
-function roomMembers(roomId) {
+function presenceMembers(roomId) {
   const presence = roomPresence.get(roomId);
   return presence ? [...presence.values()].map((client) => publicMember(client, roomId)) : [];
 }
 
-function buildLobby() {
-  return store.listRooms().map((room) => {
-    const members = roomMembers(room.id);
+function buildLobbyFor(userId) {
+  return store.listRoomsForUser(userId).map((room) => {
+    // Do not leak members of a private room to someone who is not a member.
+    const members = room.visibility === 'public' || room.isMember ? presenceMembers(room.id) : [];
     return { ...room, onlineCount: members.length, members };
   });
 }
 
 function buildGroupCall() {
-  const presence = callPresence.get('group');
-  const members = presence ? [...presence.values()].map(publicPeer) : [];
-  return { count: members.length, members };
+  // Global "Everyone" calls are disabled; calls happen inside rooms or private chats.
+  return { count: 0, members: [] };
 }
 
 function broadcastLobby() {
-  const rooms = buildLobby();
-  for (const client of clientsByUser.values()) send(client.ws, { type: 'lobby', rooms });
+  for (const client of clientsByUser.values()) {
+    send(client.ws, { type: 'lobby', rooms: buildLobbyFor(client.userId) });
+  }
 }
 
 function broadcastCalls() {
@@ -1064,15 +1975,17 @@ function broadcastCalls() {
 }
 
 function broadcastPresence() {
-  const users = store.getDirectoryUsers().map((user) => {
-    const connected = clientsByUser.get(user.userId);
-    return {
-      ...user,
-      online: Boolean(connected),
-      status: connected ? connected.status : { kind: 'idle', endsAt: null, taskTitle: null },
-    };
-  });
-  for (const client of clientsByUser.values()) send(client.ws, { type: 'presence', users });
+  for (const client of clientsByUser.values()) {
+    const users = store.getDirectoryUsersFor(client.userId).map((user) => {
+      const connected = clientsByUser.get(user.userId);
+      return {
+        ...user,
+        online: Boolean(connected),
+        status: connected ? connected.status : idleStatus(),
+      };
+    });
+    send(client.ws, { type: 'presence', users });
+  }
 }
 
 function broadcastRoomState(roomId) {
@@ -1081,7 +1994,7 @@ function broadcastRoomState(roomId) {
   if (!room || !presence) return;
   const payload = {
     type: 'room.state',
-    room: { ...room, members: [...presence.values()].map((client) => publicMember(client, roomId)) },
+    room: { ...room, members: presenceMembers(roomId) },
   };
   for (const client of presence.values()) send(client.ws, payload);
 }
@@ -1094,8 +2007,8 @@ function updateConnectedProfile(user) {
     client.avatar = user.avatar;
     if (client.roomId != null) broadcastRoomState(client.roomId);
     broadcastLobby();
+    broadcastPresence();
   }
-  broadcastPresence();
 }
 
 function leaveCall(client) {
@@ -1119,7 +2032,6 @@ function leaveCall(client) {
       .map(Number)
       .find((id) => id !== client.userId);
     const otherClient = otherId != null ? clientsByUser.get(otherId) : null;
-    // If the other person is not in the call, they are only being rung.
     if (otherClient && !presence.has(otherId)) {
       send(otherClient.ws, { type: 'call.cancelled', callKey: key, fromUserId: client.userId });
     }
@@ -1178,6 +2090,231 @@ function forwardSignal(client, msg, target) {
   }
 }
 
+/* --------------------------- shared room timer ----------------------- */
+
+const TIMER_MAX_SECONDS = 4 * 60 * 60;
+
+function clampTimerSeconds(value, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(TIMER_MAX_SECONDS, Math.max(60, Math.round(number)));
+}
+
+function phaseDuration(timer, phase) {
+  if (phase === 'short_break') return clampTimerSeconds(timer.shortBreakSeconds, 300);
+  if (phase === 'long_break') return clampTimerSeconds(timer.longBreakSeconds, 900);
+  return clampTimerSeconds(timer.focusSeconds, 1500);
+}
+
+function nextPhaseInfo(timer, completedPhase, round) {
+  if (completedPhase === 'focus') {
+    const nextRound = round + 1;
+    const every = Math.min(10, Math.max(1, Number(timer.longBreakEvery) || 4));
+    const phase = nextRound % every === 0 ? 'long_break' : 'short_break';
+    return { phase, round: nextRound };
+  }
+  return { phase: 'focus', round };
+}
+
+/**
+ * Completes the current running/paused phase. Focus time is logged for every
+ * player who was in the room during this run, with an idempotency key so
+ * reconnects, duplicates, and restarts cannot log the same round twice.
+ */
+function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
+  const timer = store.getRoomTimer(roomId);
+  if (!timer) return null;
+  let elapsedMs;
+  if (timer.status === 'running') {
+    elapsedMs = timer.elapsedMs + Math.max(0, nowMs - (timer.startedAt ?? nowMs));
+  } else if (timer.status === 'paused') {
+    elapsedMs = timer.elapsedMs;
+  } else {
+    return null;
+  }
+
+  const wasFocus = timer.phase === 'focus';
+  let logged = 0;
+  if (log && wasFocus) {
+    const seconds = Math.round(elapsedMs / 1000);
+    if (seconds >= 60 && timer.runId) {
+      const participants = store.listTimerParticipants(timer.runId);
+      for (const participantId of participants) {
+        if (!store.getUserById(participantId)) continue;
+        const result = store.logFocusSession(participantId, null, seconds, new Date(nowMs), {
+          idemKey: `room:${roomId}:${timer.runId}:${participantId}`,
+          roomId,
+        });
+        if (result.inserted) logged += 1;
+      }
+    }
+  }
+
+  const next = nextPhaseInfo(timer, timer.phase, timer.round);
+  const nextDuration = phaseDuration(timer, next.phase);
+  store.updateRoomTimer(roomId, {
+    status: 'idle',
+    phase: next.phase,
+    round: next.round,
+    durationSeconds: nextDuration,
+    elapsedMs: 0,
+    startedAt: null,
+    runId: null,
+  });
+  return { completedPhase: timer.phase, nextPhase: next.phase, logged, wasFocus };
+}
+
+function advanceRoomTimerIfDue(roomId, nowMs = Date.now()) {
+  const timer = store.getRoomTimer(roomId);
+  if (!timer || timer.status !== 'running') return false;
+  const elapsedMs = timer.elapsedMs + Math.max(0, nowMs - (timer.startedAt ?? nowMs));
+  if (elapsedMs < timer.durationSeconds * 1000) return false;
+  finalizeRoomTimer(roomId, { log: true, nowMs });
+  broadcastRoomState(roomId);
+  broadcastLobby();
+  return true;
+}
+
+function advanceAllDueTimers() {
+  for (const roomId of store.listRoomsWithRunningTimers()) {
+    try {
+      advanceRoomTimerIfDue(roomId);
+    } catch (error) {
+      logger.error('room_timer.advance_failed', { roomId }, error);
+    }
+  }
+}
+
+function handleRoomTimer(client, msg) {
+  const roomId = Number(msg.roomId ?? client.roomId);
+  if (!Number.isInteger(roomId) || roomId < 1) return sendError(client, 'Room not found.');
+  if (client.roomId !== roomId) {
+    return sendError(client, 'Join the room before using its shared timer.');
+  }
+  const membership = store.getMembership(roomId, client.userId);
+  if (!membership || membership.banned) {
+    return sendError(client, 'You are not a member of this room.');
+  }
+  if (!['owner', 'moderator'].includes(membership.role)) {
+    return sendError(client, 'Only the room owner or a moderator can control the shared timer.');
+  }
+
+  advanceRoomTimerIfDue(roomId);
+  let timer = store.getRoomTimer(roomId);
+  if (!timer) return sendError(client, 'Room not found.');
+  const action = String(msg.action || '');
+  const now = Date.now();
+
+  if (action === 'config') {
+    const fields = {};
+    const durations = msg.durations && typeof msg.durations === 'object' ? msg.durations : {};
+    if (durations.focusSeconds !== undefined) fields.focusSeconds = clampTimerSeconds(durations.focusSeconds, timer.focusSeconds);
+    if (durations.shortBreakSeconds !== undefined) fields.shortBreakSeconds = clampTimerSeconds(durations.shortBreakSeconds, timer.shortBreakSeconds);
+    if (durations.longBreakSeconds !== undefined) fields.longBreakSeconds = clampTimerSeconds(durations.longBreakSeconds, timer.longBreakSeconds);
+    if (durations.longBreakEvery !== undefined) {
+      const every = Number(durations.longBreakEvery);
+      fields.longBreakEvery = Number.isFinite(every) ? Math.min(10, Math.max(1, Math.round(every))) : timer.longBreakEvery;
+    }
+    if (Object.keys(fields).length > 0) {
+      if (timer.status === 'running') {
+        return sendError(client, 'Pause the shared timer before changing its lengths.');
+      }
+      const merged = { ...timer, ...fields };
+      fields.durationSeconds = phaseDuration(merged, merged.phase);
+      if (timer.status === 'idle') fields.elapsedMs = 0;
+      timer = store.updateRoomTimer(roomId, fields);
+    }
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  if (action === 'start') {
+    if (timer.status === 'running') return sendError(client, 'The shared timer is already running.');
+    if (timer.status === 'paused') return sendError(client, 'Resume or reset the paused timer.');
+    const runId = crypto.randomUUID();
+    const startedAt = now;
+    store.updateRoomTimer(roomId, {
+      status: 'running',
+      phase: timer.phase,
+      durationSeconds: phaseDuration(timer, timer.phase),
+      elapsedMs: 0,
+      startedAt,
+      runId,
+    });
+    const presence = roomPresence.get(roomId);
+    const participants = new Set([client.userId]);
+    if (presence) for (const memberClient of presence.values()) participants.add(memberClient.userId);
+    for (const userId of participants) store.addTimerParticipant(runId, roomId, userId);
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  if (action === 'pause') {
+    if (timer.status !== 'running') return sendError(client, 'The shared timer is not running.');
+    const elapsedMs = timer.elapsedMs + Math.max(0, now - (timer.startedAt ?? now));
+    store.updateRoomTimer(roomId, { status: 'paused', elapsedMs, startedAt: null });
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  if (action === 'resume') {
+    if (timer.status !== 'paused') return sendError(client, 'The shared timer is not paused.');
+    store.updateRoomTimer(roomId, { status: 'running', startedAt: now });
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  if (action === 'reset') {
+    if (timer.status === 'running') {
+      // A reset cancels the round without logging time.
+      const round = timer.phase === 'focus' ? timer.round : timer.round;
+      store.updateRoomTimer(roomId, {
+        status: 'idle',
+        round,
+        durationSeconds: phaseDuration(timer, timer.phase),
+        elapsedMs: 0,
+        startedAt: null,
+        runId: null,
+      });
+    } else {
+      store.updateRoomTimer(roomId, {
+        status: 'idle',
+        durationSeconds: phaseDuration(timer, timer.phase),
+        elapsedMs: 0,
+        startedAt: null,
+        runId: null,
+      });
+    }
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  if (action === 'skip') {
+    if (timer.status === 'idle') return sendError(client, 'Start the shared timer before skipping a phase.');
+    finalizeRoomTimer(roomId, { log: false, nowMs: now });
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  if (action === 'finish') {
+    if (timer.status === 'idle') return sendError(client, 'The shared timer is not running.');
+    finalizeRoomTimer(roomId, { log: true, nowMs: now });
+    broadcastRoomState(roomId);
+    broadcastLobby();
+    return;
+  }
+
+  return sendError(client, 'Unknown timer action.');
+}
+
+/* ------------------------- websocket messages ------------------------ */
+
 function handleMessage(client, raw) {
   let msg;
   try {
@@ -1191,9 +2328,18 @@ function handleMessage(client, raw) {
     case 'room.join': {
       const roomId = Number(msg.roomId);
       if (!Number.isInteger(roomId) || roomId < 1) return sendError(client, 'Room not found.');
-      if (!store.getRoom(roomId)) {
-        return sendError(client, 'Room not found. It may have been removed.');
+      const room = store.getRoom(roomId);
+      if (!room) return sendError(client, 'Room not found. It may have been removed.');
+      const membership = store.getMembership(roomId, client.userId);
+      if (!membership || membership.banned) {
+        return sendError(
+          client,
+          room.visibility === 'public'
+            ? 'Join the room before entering.'
+            : 'Room not found. It may not exist, or you are not a member.',
+        );
       }
+      advanceRoomTimerIfDue(roomId);
       if (client.roomId === roomId) {
         broadcastRoomState(roomId);
         return;
@@ -1206,6 +2352,10 @@ function handleMessage(client, raw) {
         roomPresence.set(roomId, presence);
       }
       presence.set(client.userId, client);
+      const timer = store.getRoomTimer(roomId);
+      if (timer?.status === 'running' && timer.phase === 'focus' && timer.runId) {
+        store.addTimerParticipant(timer.runId, roomId, client.userId);
+      }
       broadcastRoomState(roomId);
       broadcastLobby();
       broadcastCalls();
@@ -1220,6 +2370,11 @@ function handleMessage(client, raw) {
       return;
     }
 
+    case 'room.timer': {
+      handleRoomTimer(client, msg);
+      return;
+    }
+
     case 'voice.join': {
       let key;
       if (msg.scope === 'room') {
@@ -1227,13 +2382,23 @@ function handleMessage(client, raw) {
         if (client.roomId == null || roomId !== client.roomId) {
           return sendError(client, 'Join the room before starting its call.');
         }
+        const membership = store.getMembership(roomId, client.userId);
+        if (!membership || membership.banned) {
+          return sendError(client, 'Join the room before starting its call.');
+        }
         key = `room:${client.roomId}`;
       } else if (msg.scope === 'group') {
-        key = 'group';
+        return sendError(client, 'Group calls now happen inside rooms. Join a room to call together.');
       } else if (msg.scope === 'dm') {
         const targetId = Number(msg.toUserId);
         if (!Number.isInteger(targetId) || targetId === client.userId) {
           return sendError(client, 'Choose a friend to call.');
+        }
+        if (!store.getUserById(targetId)) {
+          return sendError(client, 'That person no longer has an account.');
+        }
+        if (store.isBlockedBetween(client.userId, targetId)) {
+          return sendError(client, 'You cannot call this person.');
         }
         if (!clientsByUser.has(targetId)) {
           return sendError(client, 'That friend is offline right now.');
@@ -1304,7 +2469,7 @@ function handleMessage(client, raw) {
 
     case 'call.decline': {
       const caller = clientsByUser.get(Number(msg.fromUserId));
-      if (caller) {
+      if (caller && !store.isBlockedBetween(client.userId, caller.userId)) {
         send(caller.ws, {
           type: 'call.declined',
           byUserId: client.userId,
@@ -1337,25 +2502,48 @@ function handleMessage(client, raw) {
     case 'chat.send': {
       const body = cleanMessage(msg.body, 1000);
       if (!body) return sendError(client, 'Write a message first.');
-      let recipientId = null;
+
+      if (msg.roomId != null) {
+        const roomId = Number(msg.roomId);
+        if (!Number.isInteger(roomId) || roomId < 1) return sendError(client, 'Room not found.');
+        const membership = store.getMembership(roomId, client.userId);
+        if (!membership || membership.banned) {
+          return sendError(client, 'Join this room to send messages.');
+        }
+        if (!limiters.chat.check(`chat:${client.userId}`)) {
+          return sendError(client, 'You are sending messages too quickly. Please slow down.');
+        }
+        const message = store.createMessage(client.userId, { roomId, body });
+        const memberIds = new Set(store.listRoomMembers(roomId).map((member) => member.userId));
+        for (const memberId of memberIds) {
+          const target = clientsByUser.get(memberId);
+          if (target) send(target.ws, { type: 'chat.message', message });
+        }
+        return;
+      }
+
       if (msg.toUserId != null) {
-        recipientId = Number(msg.toUserId);
+        const recipientId = Number(msg.toUserId);
         if (!Number.isInteger(recipientId) || recipientId === client.userId) {
           return sendError(client, 'Choose a friend to message.');
         }
         if (!store.getUserById(recipientId)) {
           return sendError(client, 'That person no longer has an account.');
         }
-      }
-      const message = store.createMessage(client.userId, recipientId, body);
-      if (recipientId == null) {
-        for (const other of clientsByUser.values()) send(other.ws, { type: 'chat.message', message });
-      } else {
+        if (store.isBlockedBetween(client.userId, recipientId)) {
+          return sendError(client, 'You cannot message this person.');
+        }
+        if (!limiters.chat.check(`chat:${client.userId}`)) {
+          return sendError(client, 'You are sending messages too quickly. Please slow down.');
+        }
+        const message = store.createMessage(client.userId, { recipientId, body });
         send(client.ws, { type: 'chat.message', message });
         const recipient = clientsByUser.get(recipientId);
         if (recipient) send(recipient.ws, { type: 'chat.message', message });
+        return;
       }
-      return;
+
+      return sendError(client, 'Choose a room or a friend to send a message.');
     }
 
     default:
@@ -1363,7 +2551,8 @@ function handleMessage(client, raw) {
   }
 }
 
-wss.on('connection', (ws, _req, user) => {
+wss.on('connection', (ws, _req, auth) => {
+  const user = auth.user;
   const existing = clientsByUser.get(user.id);
   if (existing) {
     existing.closed = true;
@@ -1385,6 +2574,8 @@ wss.on('connection', (ws, _req, user) => {
     speaking: false,
     status: idleStatus(),
     closed: false,
+    windowStart: Date.now(),
+    windowCount: 0,
   };
 
   clientsByUser.set(client.userId, client);
@@ -1396,17 +2587,32 @@ wss.on('connection', (ws, _req, user) => {
   });
   ws.on('message', (data) => {
     if (client.closed) return;
+    const now = Date.now();
+    if (now - client.windowStart > 10_000) {
+      client.windowStart = now;
+      client.windowCount = 0;
+    }
+    client.windowCount += 1;
+    if (client.windowCount > 150) {
+      sendError(client, 'Too many live messages. Slow down.');
+      try {
+        ws.close(1008, 'Too many messages');
+      } catch {
+        // Already closed.
+      }
+      return;
+    }
     try {
       handleMessage(client, data);
     } catch (error) {
-      console.error('Realtime message error:', error);
+      logger.error('realtime.message_error', { userId: client.userId }, error);
       sendError(client, 'Something went wrong in the live connection.');
     }
   });
   ws.on('close', () => cleanupClient(client));
   ws.on('error', () => cleanupClient(client));
 
-  send(ws, { type: 'hello', rooms: buildLobby(), groupCall: buildGroupCall() });
+  send(ws, { type: 'hello', rooms: buildLobbyFor(user.id), groupCall: buildGroupCall() });
   broadcastLobby();
   broadcastCalls();
   broadcastPresence();
@@ -1430,14 +2636,14 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
 
-  const user = currentAuth(req);
-  if (!user) {
+  const auth = currentAuth(req);
+  if (!auth || auth.suspended) {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     socket.destroy();
     return;
   }
 
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req, user));
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req, auth));
 });
 
 const heartbeat = setInterval(() => {
@@ -1460,7 +2666,7 @@ const indexFile = path.join(distDir, 'index.html');
 
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
-  app.use((req, res, next) => {
+  app.get('*splat', (req, res, next) => {
     if (
       req.method === 'GET' &&
       !req.path.startsWith('/api') &&
@@ -1477,7 +2683,7 @@ if (fs.existsSync(distDir)) {
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = Number(err?.status) || 500;
-  if (status >= 500) console.error('Server error:', err);
+  if (status >= 500) logger.error('server.error', { path: req.path, method: req.method }, err);
   if (req.path.startsWith('/api')) {
     const message =
       status === 413
@@ -1490,17 +2696,120 @@ app.use((err, req, res, next) => {
   return res.status(status).type('text').send('Something went wrong.');
 });
 
-/* -------------------------------- start ------------------------------ */
+/* ------------------------- health and readiness ---------------------- */
+
+app.get('/api/health', (req, res) => {
+  let dbOk = true;
+  try {
+    store.db.prepare('SELECT 1 AS ok').get();
+  } catch {
+    dbOk = false;
+  }
+  res.status(dbOk ? 200 : 503).json({
+    ok: dbOk,
+    service: 'wthme',
+    time: new Date().toISOString(),
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
+app.get('/api/ready', (req, res) => {
+  let dbOk = true;
+  try {
+    store.db.prepare('SELECT 1 AS ok').get();
+  } catch {
+    dbOk = false;
+  }
+  let storageOk = true;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+  } catch {
+    storageOk = false;
+  }
+  const ok = dbOk && storageOk;
+  const voice = resolveVoiceConfig();
+  res.status(ok ? 200 : 503).json({
+    ok,
+    service: 'wthme',
+    time: new Date().toISOString(),
+    checks: {
+      database: dbOk ? 'ok' : 'failed',
+      storage: storageOk ? 'ok' : 'failed',
+      mail: mailer.mode,
+      turnConfigured: voice.turnConfigured,
+    },
+  });
+});
+
+// Dev-only mail outbox for local testing and automated tests. Never in production.
+app.get('/api/dev/mail', (req, res) => {
+  if (!mailer.isDev) return res.status(404).json({ error: 'Not found.' });
+  return res.json({ messages: mailer.getDevOutbox() });
+});
+
+/* ------------------------------ bootstrap ---------------------------- */
+
+function bootstrapAdmin() {
+  const names = String(process.env.ADMIN_USERNAMES || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  for (const username of names) {
+    const promoted = store.setUserRoleByUsername(username, 'admin');
+    if (promoted) logger.info('admin.promoted', { username });
+  }
+  const adminUsername = cleanText(process.env.ADMIN_USERNAME, 20).toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
+  if (adminUsername && adminPassword && adminPassword.length >= 8) {
+    if (!/^[a-z0-9_]{3,20}$/.test(adminUsername)) {
+      logger.warn('admin.bootstrap_invalid_username');
+    } else if (!store.getUserByUsername(adminUsername)) {
+      const created = store.createUser({
+        username: adminUsername,
+        displayName: 'Administrator',
+        passwordHash: hashPassword(adminPassword),
+      });
+      store.setUserRole(created.id, 'admin');
+      logger.info('admin.created', { username: adminUsername });
+    } else {
+      store.setUserRoleByUsername(adminUsername, 'admin');
+      logger.info('admin.promoted', { username: adminUsername });
+    }
+  }
+}
+
+bootstrapAdmin();
+
+const voiceResolved = resolveVoiceConfig();
+if (!voiceResolved.turnConfigured) {
+  logger.warn('voice.turn_missing', { production: IS_PRODUCTION });
+}
+if (IS_PRODUCTION && !APP_URL) {
+  logger.warn('config.app_url_missing');
+}
+if (IS_PRODUCTION && mailer.mode === 'none') {
+  logger.warn('mail.provider_missing', { hint: 'Set MAIL_PROVIDER=resend or smtp to send verification and reset emails.' });
+}
 
 store.deleteExpiredSessions();
 const sessionCleanup = setInterval(() => store.deleteExpiredSessions(), 6 * 60 * 60 * 1000);
 sessionCleanup.unref?.();
+const timerTick = setInterval(() => advanceAllDueTimers(), 2000);
+timerTick.unref?.();
+// Recover shared timers that finished while the server was down or restarting.
+advanceAllDueTimers();
 
 server.listen(PORT, HOST, () => {
-  console.log(`Wthme server is running at http://${HOST}:${PORT}`);
-  console.log(
-    `Data file: ${path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'study.db')}`,
-  );
+  logger.info('server.started', {
+    url: `http://${HOST}:${PORT}`,
+    production: IS_PRODUCTION,
+    trustProxy: TRUST_PROXY,
+    cookieSecure: COOKIE_SECURE,
+    mailMode: mailer.mode,
+    turnConfigured: voiceResolved.turnConfigured,
+    sentry: logger.sentryEnabled,
+  });
 });
 
 function shutdown() {
@@ -1511,3 +2820,5 @@ function shutdown() {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+export { app, server, wss, finalizeRoomTimer };
