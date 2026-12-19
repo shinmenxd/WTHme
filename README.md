@@ -1,379 +1,265 @@
 <div align="center">
 
-# Wthme — focus together
+# Wthme
 
-**A shared Pomodoro study app for students and friends: focus together, join study rooms, chat and call, and keep a log of what you learn.**
+### Focus together.
 
-[![CI](https://github.com/shinmenxd/wthme/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shinmenxd/wthme/actions/workflows/ci.yml)
-![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-339933?logo=nodedotjs&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)
-![SQLite](https://img.shields.io/badge/Database-node%3Asqlite-003b57?logo=sqlite&logoColor=white)
-![WebRTC](https://img.shields.io/badge/Voice-WebRTC-333333?logo=webrtc&logoColor=white)
+A shared Pomodoro study app for students and friends. Start a focus round,
+join a study room, see what everyone is working on, talk when you need to,
+and keep a record of what you actually learned.
+
+[![Latest release](https://img.shields.io/github/v/release/shinmenxd/wthme?label=download)](https://github.com/shinmenxd/wthme/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+![Node.js 22.5+](https://img.shields.io/badge/Node.js-22.5%2B-339933?logo=nodedotjs&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)
+
+**[Download the desktop app](https://github.com/shinmenxd/wthme/releases/latest)**
+· [Run it yourself](#run-it-yourself)
+· [Deploy a shared server](#deploy-a-shared-server)
+· [Report a bug](https://github.com/shinmenxd/wthme/issues)
 
 </div>
 
-![Wthme Focus page: a running focus timer, a task list with tracked time, rooms and a 7-day focus chart](docs/screenshots/focus-light.png)
+![Wthme focus page with a running timer, today's progress and study rooms](docs/screenshots/focus-light.png)
 
-## Why Wthme
+## Why I built this
 
-Studying alone is easy to start and hard to keep going. Wthme puts a Pomodoro
-timer next to the people you study with. Study rooms show what each person is
-working on right now, room chat and private messages keep the group close, and
-voice calls make it feel like the same table. A learning log records what you
-actually learned, and a public profile turns it into a clean summary you can
-share or use in a CV.
+Studying alone is easy to start and hard to keep going. I wanted one place
+where a focus timer sits next to the people I study with — not another chat
+app, and not a timer that forgets everything when the round ends.
 
-The app is one small Node.js server with a SQLite file. It runs locally in a
-minute, or on any host with a persistent disk.
+Wthme is that place. You pick a task, start a round, and your friends can see
+that you are focusing and what you are working on. Rooms have their own chat,
+voice call and shared timer. When you finish, the time goes into your tasks
+and your learning log, so the day adds up to something you can look back on.
 
-> All screenshots show demo data from a local test server.
+## Download
 
-## Features
+Desktop builds are available for Windows, macOS and Linux from the
+[latest release](https://github.com/shinmenxd/wthme/releases/latest).
+Pick one file for your computer:
+
+| System | Download |
+| --- | --- |
+| Windows | `Wthme-*-win-x64-setup.exe` to install, or `Wthme-*-win-x64-portable.exe` to run without installing |
+| macOS (Apple Silicon) | `Wthme-*-mac-arm64.dmg` |
+| macOS (Intel) | `Wthme-*-mac-x64.dmg` |
+| Linux | `Wthme-*-linux-x86_64.AppImage`, or the `.deb` package for Ubuntu/Debian |
+
+The desktop app contains the whole program — interface, server and database —
+so you do not need Node.js or a separate setup. Your account and study data
+stay in your computer's app-data folder.
+
+> The builds are not code-signed yet, so Windows SmartScreen or macOS
+> Gatekeeper may show a warning the first time you open the app.
+
+### Local app or shared server?
+
+The desktop app starts in **local mode**: everything runs on your computer.
+That is perfect for personal use, but friends who install the app will each
+have their own separate Wthme.
+
+To study in the same rooms, one person (or a small server) needs to host
+Wthme for the group. Everyone then opens that server address in the browser,
+or connects the desktop app to it from **Server settings**. See
+[Deploy a shared server](#deploy-a-shared-server).
+
+## What is inside
 
 ### Focus timer and tasks
 
-- Focus rounds (25 min by default), short breaks, and long breaks. Use a preset
-  (Classic 25/5/15, Deep 50/10/20, Quick 15/3/10) or set your own three times.
-- Start, pause, resume, reset, skip, and **Finish & log**. Finish & log saves
-  the exact elapsed seconds (minimum 1 minute).
-- Tasks: add, rename, mark done, delete. Timer time goes to the selected task.
-  Finished rounds and early-finished rounds both add time to the task.
+- 25-minute focus rounds with short and long breaks, three presets
+  (Classic 25/5/15, Deep 50/10/20, Quick 15/3/10), or your own times.
+- Start, pause, resume, reset and skip. **Finish & log** saves the exact time
+  you focused, down to the second, with a one-minute minimum.
+- Tasks with tracked time. The round you are running goes to the task you
+  selected, including rounds you finish early.
 
-### Study rooms with live presence
+### Study rooms
 
-Rooms are shared study sessions. Make a public room anyone can join, or a
-private room that needs an invite link. Every member sees who is in the room,
-which task each person is focusing on, and the time left on their timer.
-Someone who joins later sees the current state right away.
+- Public rooms anyone can join, and private rooms that need an invite link.
+- Live presence: who is in the room, what each person is working on, and how
+  much time is left on their timer.
+- A shared room Pomodoro timer controlled by the owner or a moderator.
+  Everyone sees the same phase, even if they join late.
+- Member roles, invite links with expiry and use limits, remove/ban controls,
+  and ownership transfer.
 
-Each room also has member-only chat, a voice call and a shared Pomodoro timer.
-The owner or a moderator starts, pauses, resumes, finishes or resets the shared
-timer, and everyone sees the same phase. Finished shared focus rounds are
-logged for the members who were in the room.
-
-![Room page: two members focusing with 24:56 and 24:54 left, and a voice call panel](docs/screenshots/room.png)
+![A Wthme study room with voice call controls and member focus status](docs/screenshots/room.png)
 
 ### Chat and voice calls
 
-- Room chat for members and private chat with any person.
-- Room voice calls and private voice calls over WebRTC.
-- Mute, deafen, speaking indicators, reconnect handling, one tab per account,
-  and server-side call authorization.
-- Block and report controls for users, messages and rooms. Admins can review
-  reports from the app.
-
-![Chat page: group conversation with Maya, with the online person list on the left](docs/screenshots/chat.png)
-
-### Compare board
-
-A leaderboard by focus time and completed tasks for today, this week, and all
-time. Focus time comes from the timer; completed tasks are marked by hand.
-Anyone can hide themselves from the board in their profile.
-
-![Compare page: study leaderboard of five friends with focus-time bars](docs/screenshots/compare.png)
+- Member-only room chat and private messages.
+- Room and private voice calls over WebRTC, with mute, deafen and speaking
+  indicators.
+- Block and report controls for users, messages and rooms. Admins review
+  reports inside the app.
 
 ### Learning log
 
-- Log time on tools, websites, courses, books, games, or other things, with a
-  short note on what you learned. Edit the type, name, and topic at any time.
-- **Recorded time and day cannot be changed after creation.** This is enforced
-  in the UI, the API, and a database trigger. To fix a wrong time, delete the
-  entry and add it again.
-- Charts by day, by tool or site, and by topic.
-- Entries added by a tracker get an **Auto** tag. Delete one auto entry or all
-  auto entries, and keep your self-logged entries.
+- Log time against tools, websites, courses, books, games and topics, with a
+  short note on what you learned.
+- Charts by day, tool and topic, plus a public stats page and a CV summary
+  you can copy or download.
+- **Recorded time cannot be edited later.** You can change the name, type or
+  topic, or delete the entry, but the minutes and day stay as recorded. This
+  is enforced in the interface, the API and the database itself.
 
-![Learning page: summary cards, add form, charts by day, tool and topic, auto vs self-logged time, and recent entries with Auto tags](docs/screenshots/learning-full.png)
+![Learning log with charts, auto-tracked entries and recent activity](docs/screenshots/learning-full.png)
 
-### Public stats and CV
+### Automatic time tracking
 
-One public link per user shows numbers only: focus totals, learning time
-split into auto-tracked and self-logged, top tools, topics, and recent
-learning entries. It never shows chats, tasks, email, passwords, or tokens.
-Turn the link off or make a new one at any time. You can copy or download a CV
-summary, and it states how much time was auto-tracked.
+Two optional helpers can fill the learning log for you:
 
-![Public learning profile page: learning time, focus time, rounds, tools and topics](docs/screenshots/public-share.png)
+- **Windows PC tracker** (`pc-tracker/`) records the app you are using. Play
+  GTA 5 for five hours and it logs `GTA 5 — Gaming` for five hours. It pauses
+  after two minutes without keyboard or mouse use, queues entries while
+  offline, and keeps its token protected with Windows DPAPI.
+- **Browser extension** (`tracker-extension/`) records the website in your
+  active tab. It logs domains only by default and stops when the window is
+  unfocused or you are idle.
 
-### Account, timezone and privacy
+Both use a personal tracker token from the Learning page. The token is shown
+once, stored only as a hash, and can be rotated or switched off at any time.
+Auto-tracked entries are labelled **Auto** and can be deleted individually or
+all at once.
 
-- Optional recovery email with verification and password reset.
-- Change password, see active sessions and sign out other devices.
-- Download your account data as JSON or delete your account.
-- Your timezone is stored per user, so study days and streaks follow your day,
-  not the server's day.
-- Privacy Policy and Terms pages are built into the app.
+### Accounts and privacy
 
-### Light and dark mode
+- Username/password accounts, with optional Google and GitHub sign-in on a
+  hosted server.
+- Optional recovery email, verification, password reset, active-session
+  management, account data export and account deletion.
+- Passwords are stored as scrypt hashes, never as plain text.
+- Per-user timezone, so your study day follows your clock, not the server's.
+- Public stats show numbers only — never chats, tasks, email or tokens.
+- Light and dark mode, saved in the browser.
 
-One click in the header, saved in the browser.
+![Wthme in dark mode](docs/screenshots/focus-dark.png)
 
-![Focus page in dark mode](docs/screenshots/focus-dark.png)
+## Run it yourself
 
-### Automatic tracking
-
-- **Windows PC tracker** (`pc-tracker/`): adds time for the active app. A game
-  map keeps titles clear (GTA 5 becomes `GTA 5 — Gaming`). It pauses after 2
-  minutes idle, handles app switching and sleep/wake, works offline with a
-  retry queue, uses stable IDs, and drops duplicate reports. Window titles are
-  not collected unless `-CollectTitles` is on. Apps in `exclude.txt` are never
-  tracked, and `pause.flag` pauses tracking.
-- **Browser extension** (`tracker-extension/`, Chrome / Edge): logs domains
-  only by default, with optional page titles. It stops when the window is
-  unfocused or the machine is idle, queues when offline, and deduplicates.
-  Extension time has priority over PC-tracker browser time.
-- Both helpers use a personal tracker token that is **shown once**. The server
-  stores only its SHA-256 hash. Make a new token or turn it off at any time.
-  The token can only add tracker time; it cannot read account data.
-
-## Architecture
-
-- **Front end:** React 19 + TypeScript + Vite (`src/`), built to `dist/`.
-- **Back end:** Node.js (tested on Node 26) + Express 5 + `ws` WebSocket server
-  (`server/index.js`). The same process serves the API, the realtime WebSocket at
-  `/ws`, and the built front end.
-- **Database:** built-in `node:sqlite` (`DatabaseSync`) in `server/db.js`, file
-  `data/study.db` (or `DATA_DIR`). Schema and migrations run automatically at
-  start-up; no separate migration or seed step is needed.
-- **Auth:** username + password (scrypt) with an httpOnly session cookie, plus
-  optional Google/GitHub OAuth. Session tokens are stored hashed. Email
-  verification and password-reset tokens are hashed and expire.
-- **Realtime:** WebSocket presence, lobby, rooms, room/private chat, shared
-  room timer, WebRTC signalling, and voice call state. STUN/TURN settings come
-  from `/api/voice/config`.
-- **Desktop:** Electron shell in `desktop/` starts the same server locally and
-  stores data in the operating system's app-data folder.
-- **Voice:** peer-to-peer WebRTC mesh. STUN defaults are public Google servers.
-  A TURN server (coturn or a hosted service) is recommended for production.
-
-## Quick start (local)
-
-Needs Node.js 22.5 or newer (tested on Node 26).
+You need Node.js 22.5 or newer.
 
 ```bash
+git clone https://github.com/shinmenxd/wthme.git
+cd wthme
 npm install
 npm run build
 npm start
 ```
 
-Open http://127.0.0.1:8787. Set `WTHME_PORT` to use another port. Use
-`npm run dev` while working on the code (Vite on http://127.0.0.1:5173).
+Open <http://127.0.0.1:8787> and create the first account. Set `WTHME_PORT`
+if you want a different port.
 
-Or with Docker:
+For development, with the Vite front end and the API server together:
+
+```bash
+npm run dev
+```
+
+Or run the production build in Docker:
 
 ```bash
 docker build -t wthme .
 docker run -e COOKIE_SECURE=0 -p 8787:8787 -v wthme-data:/data wthme
 ```
 
-## Desktop app
+## Deploy a shared server
 
-Wthme can also run as a downloadable desktop app for Windows, macOS and Linux.
-The desktop app starts Wthme on your own computer, stores its database in your
-user app-data folder, and opens it in its own window. That is the easiest way
-to run the whole program without installing Node.js.
+Wthme is one Node.js server with a SQLite database file, so it needs a host
+with a **persistent disk**. A static or serverless host will lose the data.
 
-For friends in different places to join the same rooms, deploy one shared
-Wthme server and open that address in the browser or desktop app. A desktop
-app running only on your laptop cannot be reached by other people unless you
-also deploy or expose that server.
+1. Build the Docker image, or use the included `render.yaml` blueprint.
+2. Mount a persistent disk and set `DATA_DIR` to that folder.
+3. Set `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`,
+   `COOKIE_SECURE=1` and `APP_URL=https://your-domain`.
+4. Put the server behind HTTPS. Session cookies are secure in production and
+   the browser will use `wss://` for realtime updates automatically.
+5. Configure email for verification and password reset, a TURN server for
+   reliable voice calls on strict networks, and an admin username before
+   inviting people.
+6. For Google/GitHub sign-in, create OAuth apps with these callback URLs:
+   - `https://your-domain/api/auth/google/callback`
+   - `https://your-domain/api/auth/github/callback`
 
-Build locally:
+All settings are documented in [`.env.example`](.env.example). The longer
+deployment, backup, restore and rollback notes are in
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+Health checks:
+
+- `GET /api/health` — the server is up.
+- `GET /api/ready` — database, storage, mail and TURN configuration check.
+
+Backups are one command:
 
 ```bash
-npm install
+npm run backup
+```
+
+## How it works
+
+| Part | Technology |
+| --- | --- |
+| Interface | React 19, TypeScript, Vite |
+| Server | Node.js, Express 5, WebSocket (`ws`) |
+| Database | SQLite through Node's built-in `node:sqlite` |
+| Voice | Peer-to-peer WebRTC with STUN/TURN |
+| Desktop | Electron, packaging the same server and interface |
+| Trackers | PowerShell helper for Windows, Manifest V3 browser extension |
+
+The server is a single process. It serves the built interface, the API and
+the realtime WebSocket, and stores everything in `study.db` inside
+`DATA_DIR`. Schema changes run automatically at start-up.
+
+```text
+src/                 React interface
+server/              API, realtime layer, database
+desktop/             Electron desktop app
+pc-tracker/          Windows automatic time tracker
+tracker-extension/   Chrome/Edge automatic time tracker
+tests/               Unit, API, realtime, security and Playwright tests
+docs/                Deployment notes and screenshots
+```
+
+## Development
+
+```bash
+npm run lint        # ESLint
+npm run check       # TypeScript
+npm test            # unit, API, realtime, security and tracker tests
+npm run build       # production build
+npm run test:e2e    # Playwright, two-user flows
 npm run desktop:dist
 ```
 
-Release builds for all three systems are made by the GitHub Actions desktop
-workflow. Unsigned builds may show a Windows SmartScreen or macOS Gatekeeper
-warning until code-signing certificates are added.
+The Playwright suite starts its own server on port 8791 with a temporary
+database. Desktop release builds for Windows, macOS and Linux are produced by
+the GitHub Actions workflow when a `v*` tag is pushed.
 
-## Environment variables
+## Current limitations
 
-Copy `.env.example` to `.env` and edit it. All variables are documented there.
-Summary:
+- Voice calls use a peer-to-peer mesh, which suits small study groups. A large
+  call would need an SFU.
+- Auto-tracked time comes from the user's own tracker helper. It is labelled
+  as auto-tracked, but it is not independently verified.
+- Google/GitHub sign-in, email delivery and TURN need your own accounts and
+  keys on a hosted server.
+- Desktop builds are unsigned until code-signing certificates are added.
 
-| Variable | Purpose |
-| --- | --- |
-| `WTHME_PORT`, `HOST` | Server port and bind address (`0.0.0.0` in containers) |
-| `DATA_DIR` | Folder for `study.db` (default `./data`) |
-| `APP_URL` | Public URL, used for OAuth callback links |
-| `COOKIE_SECURE` | `1` for HTTPS-only cookies; defaults on when `NODE_ENV=production` |
-| `TRUST_PROXY` | `1` behind a reverse proxy (correct client IPs for rate limits) |
-| `ALLOWED_ORIGINS` | Comma-separated extra allowed origins for API/WebSocket requests |
-| `GOOGLE_CLIENT_ID/SECRET`, `GITHUB_CLIENT_ID/SECRET` | Enable OAuth sign-in |
-| `STUN_URLS` | Comma-separated STUN servers |
-| `TURN_URL`, `TURN_SECRET`, `TURN_TTL_SECONDS` | TURN relay with short-lived HMAC credentials |
-| `TURN_USERNAME`, `TURN_CREDENTIAL` | Or fixed TURN credentials |
-| `MAIL_PROVIDER`, `MAIL_FROM` | `resend` or `smtp` for verification/reset mail |
-| `RESEND_API_KEY` | Resend API key when using Resend |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP mail settings |
-| `ADMIN_USERNAMES` | Existing usernames to promote to admin |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Optional first-admin bootstrap |
-| `SENTRY_DSN`, `SENTRY_ENVIRONMENT` | Optional error reporting |
-| `BACKUP_S3_URI`, `BACKUP_KEEP` | Optional offsite backup upload and retention |
-| `VITE_SERVER_URL` | Dev proxy target for `npm run dev` |
+## Contributing
 
-Never commit a real `.env`.
+Bug reports and small, focused pull requests are welcome. If you are changing
+behaviour, please add or update a test with it. See
+[`CONTRIBUTING.md`](CONTRIBUTING.md) for the basics and
+[`SECURITY.md`](SECURITY.md) for reporting security issues privately.
 
-## Deployment
+## License
 
-Wthme is a single Node server with a SQLite file. Use a host with a **persistent
-disk**, not a serverless/static host.
+MIT — see [`LICENSE`](LICENSE).
 
-1. **Build the image** (or let the host build from `Dockerfile`).
-2. **Set variables:** `NODE_ENV=production`, `HOST=0.0.0.0`, `DATA_DIR=/data`
-   (mount a persistent disk there), `TRUST_PROXY=1`, `COOKIE_SECURE=1`,
-   `APP_URL=https://<your-domain>`. Configure mail, TURN and an admin username
-   before inviting users. Optionally add `ALLOWED_ORIGINS`, OAuth keys and
-   Sentry.
-3. **HTTPS:** terminate TLS at the host or reverse proxy. Session cookies are
-   `Secure` in production, and the browser will open `wss://` automatically.
-4. **OAuth callbacks:** add `<APP_URL>/api/auth/google/callback` and/or
-   `<APP_URL>/api/auth/github/callback` in the provider consoles.
-5. **Health check:** `GET /api/health` is the simple liveness check.
-   `GET /api/ready` checks the database, writable storage, mail and TURN
-   configuration without exposing secrets.
-6. **Trackers:** users set the Wthme address in the PC tracker (`serverUrl` in
-   `pc-tracker/config.json`) or in the extension popup to `https://<your-domain>`.
+---
 
-`render.yaml` is a ready Render blueprint (Docker web service + 1 GB disk at
-`/data`). Any host that runs Docker or Node with a persistent volume works
-(Fly.io, Railway, a VPS, etc.). See `docs/DEPLOYMENT.md` for staging, smoke
-tests, backups and rollback.
-
-### Database migrations, backups, rollback
-
-- **Migrations:** automatic at start-up (`CREATE TABLE IF NOT EXISTS` plus
-  `ALTER TABLE` column adds and triggers in `server/db.js`). Back up before
-  deploying a new version.
-- **Backup:** `npm run backup` writes a consistent copy with `VACUUM INTO`,
-  checks it with SQLite `integrity_check`, keeps the newest `BACKUP_KEEP`
-  copies, and can upload offsite when `BACKUP_S3_URI` is set.
-- **Restore:** stop the app, run
-  `node scripts/restore-db.mjs /path/to/study-backup.db`, then start the app
-  and check `/api/ready`.
-- **Rollback:** stop the app, restore the pre-release backup, and start the
-  previous image.
-- **Seed:** no seed data is needed. Sign up in the browser to create the first user.
-
-## Trackers
-
-### PC tracker (Windows)
-
-See `pc-tracker/README.md`. Start with `pc-tracker/start-tracker-gui.cmd` for
-the setup window or `pc-tracker/start-tracker.cmd` for the console version.
-The token is protected with Windows DPAPI. Package a clean zip with
-`npm run package:tracker`, or build the Inno Setup installer from
-`pc-tracker/installer.iss`.
-
-### Browser extension (Chrome / Edge)
-
-See `tracker-extension/README.md`. Load the `tracker-extension` folder unpacked
-via `chrome://extensions` or `edge://extensions` with Developer mode on. Build
-the store zip with `npm run package:extension`; listing and privacy notes are
-in `docs/EXTENSION-STORE.md`.
-
-### Tracker token and privacy
-
-- The token is created on the Learning page and **shown once**. The server
-  stores only a SHA-256 hash.
-- The token only allows `POST /api/tracker/activity` for that user. It cannot
-  read account data, tasks, chats, or stats.
-- Make a new token (old one stops at once) or turn the token off at any time.
-- Uploads are rate limited, size limited, validated, and deduplicated:
-  - every entry carries an idempotency key (`id`);
-  - entries starting more than 24 hours ago are ignored; sessions are capped
-    at 6 hours; at most 100 entries and 24 hours per request;
-  - overlapping time for the same user is dropped; browser-extension time has
-    priority and trims overlapping PC-tracker browser time;
-  - only the last 10 minutes of uploads are kept by rate limit (180 requests/min per user).
-- Public stats and logs never include the token.
-
-## Testing
-
-```bash
-npm run lint       # ESLint
-npm run check      # TypeScript type check
-npm test           # unit, DB, API, P0, security, realtime (2+ users), tracker tests
-npm run build      # type check + production build
-npm run test:e2e   # Playwright end-to-end (run `npm run build` first)
-```
-
-- `tests/unit.test.mjs` — timer logic, presets, early-finish maths.
-- `tests/db.test.mjs` — day boundaries, stats, leaderboard, task totals, tokens.
-- `tests/api.test.mjs` — auth, isolation, immutability, tracker ingestion,
-  overlap/dedupe, token rotation/revocation, public-stats privacy, voice config.
-- `tests/p0.test.mjs` — private rooms, invites, bans, blocking, recovery,
-  sessions, export/deletion, timezone, shared timer, reports and readiness.
-- `tests/realtime.test.mjs` — presence, rooms, late joiners, room/private chat,
-  call authorization, speaking relay, disconnect/reconnect, duplicate tabs.
-- `tests/tracker.test.mjs` — PC tracker in PowerShell simulation mode (skipped
-  on non-Windows) and the extension with mocked Chrome APIs.
-- `tests/e2e/` — Playwright flows with two users (Edge by default; CI uses
-  Chromium via `PW_CHANNEL=chromium`).
-
-The Playwright config starts its own server on port 8791 with a temp database.
-CI runs lint, type check, all tests, the build, and the E2E suite on every push
-to `main` and on every pull request.
-
-## Manual smoke-test checklist
-
-- **Desktop/laptop:** sign up, run a 1-minute round early finish, check task
-  time, theme toggle.
-- **Mobile width:** check header, timer card, tasks, rooms, chat, learning, public page.
-- **Rooms/calls (two browsers):** create public and private rooms, join the
-  private room by invite, send room chat, run the shared timer, see presence and focus
-  status, start a room call, allow the microphone, mute/unmute, deafen/undeafen,
-  check speaking indicators, deny microphone once to see the error message,
-  refresh one tab mid-call and confirm it reconnects, open a second tab for the
-  same user and confirm the first tab is disconnected.
-- **Private call:** call a friend from Chat, accept/decline, check private chat
-  thread, leave call, confirm the call bar buttons.
-- **PC tracker (Windows):** run `start-tracker.cmd`, play GTA 5 for a few
-  minutes, check the entry `GTA 5 / Gaming`, sit idle 2 minutes and confirm no
-  time is added, create `pause.flag` and confirm tracking stops, add a private
-  app to `exclude.txt`, disconnect the network and confirm the queue retries.
-- **Extension (Chrome/Edge):** load unpacked, save token, browse two sites,
-  confirm only domains are logged, blur the window and confirm time stops, turn
-  on "Include page titles" and confirm titles appear.
-- **Voice in production:** test a call between two networks (for example Wi-Fi
-  and mobile data) with TURN configured.
-
-## Troubleshooting
-
-- **Sign-in says not connected / cookie missing in production:** check
-  `COOKIE_SECURE=1` is only used behind HTTPS; for plain HTTP testing set `0`.
-- **Rate limits show the wrong IP:** set `TRUST_PROXY=1` behind a proxy.
-- **Calls connect on Wi-Fi but not on mobile data:** add TURN settings.
-- **WebSocket closes immediately with 4000:** the same account opened Wthme in
-  another tab; the newest tab wins.
-- **Tracker gets 401:** the token was rotated or revoked; copy the new token
-  into the tracker.
-- **E2E cannot find Edge:** set `PW_CHANNEL=chromium` and run
-  `npx playwright install chromium`.
-
-## Project layout
-
-- `src/` — React front end (`pages/`, `components/`, `context/`, `lib/`).
-- `server/` — Express API, WebSocket layer, SQLite data functions.
-- `tests/` — automated tests; `tests/e2e/` — Playwright tests.
-- `scripts/backup-db.mjs` — SQLite backup.
-- `pc-tracker/`, `tracker-extension/` — time tracking helpers.
-- `docs/screenshots/` — screenshots used in this README.
-- `mockups/` — standalone HTML UI mockups.
-- `.github/workflows/ci.yml` — CI: install, lint, typecheck, tests, build, E2E.
-- `Dockerfile`, `render.yaml`, `.env.example` — deployment files.
-
-## Known limitations
-
-- Focus timer state is per user in the browser (localStorage); there is no
-  shared room-wide synchronized timer. Room members see each other's live timer
-  status and remaining time.
-- Auto-tracked time comes from the user's own tracker helper and is not
-  independently verified; the UI labels it as auto-tracked.
-- Voice calls use a peer-to-peer mesh, which suits small groups (a handful of
-  people). Larger calls would need an SFU.
-- The PC tracker reads foreground window titles only when explicitly enabled.
-- OAuth, TURN, a domain, and hosted deployment require your own accounts/keys.
+Built by [Alok Choudhary](https://github.com/shinmenxd), a student at
+IISER Bhopal.
