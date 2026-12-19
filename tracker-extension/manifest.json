@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Wthme Tracker",
+  "version": "1.0.0",
+  "description": "Adds the websites you study on to your Wthme learning log.",
+  "permissions": ["tabs", "storage", "alarms", "idle"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Wthme Tracker",
+    "default_popup": "popup.html"
+  }
+}

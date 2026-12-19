@@ -1,0 +1,773 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ReactNode } from 'react';
+import { useAuth } from './AuthContext';
+import type {
+  ActiveCall,
+  ChatMessage,
+  ChatUser,
+  DirectoryUser,
+  GroupCallInfo,
+  IncomingCall,
+  MemberStatus,
+  PeerInfo,
+  RoomState,
+  RoomSummary,
+} from '../types';
+
+type ConnectionState = 'connecting' | 'online' | 'offline' | 'replaced';
+
+type SocketContextValue = {
+  connection: ConnectionState;
+  lobby: RoomSummary[];
+  activeRoom: RoomState | null;
+  socketError: string | null;
+  directory: DirectoryUser[];
+  groupCall: GroupCallInfo;
+  incomingCall: IncomingCall | null;
+  activeCall: ActiveCall | null;
+  voiceOn: boolean;
+  muted: boolean;
+  voiceBusy: boolean;
+  voiceError: string | null;
+  peers: PeerInfo[];
+  joinRoom: (roomId: number) => void;
+  leaveRoom: () => void;
+  startVoice: () => Promise<void>;
+  stopVoice: () => void;
+  toggleMute: () => void;
+  setStatus: (status: MemberStatus) => void;
+  startGroupVoice: () => Promise<void>;
+  startDirectCall: (target: ChatUser) => Promise<void>;
+  acceptIncomingCall: () => Promise<void>;
+  declineIncomingCall: () => void;
+  sendChat: (toUserId: number | null, body: string) => boolean;
+  subscribeChat: (listener: (message: ChatMessage) => void) => () => void;
+};
+
+const SocketContext = createContext<SocketContextValue | null>(null);
+
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+];
+
+type PeerIdentity = { userId: number; displayName: string; username?: string; avatar?: string | null };
+
+function peerFrom(value: unknown): ChatUser | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Partial<ChatUser>;
+  if (typeof candidate.userId !== 'number' || typeof candidate.displayName !== 'string') return null;
+  return {
+    userId: candidate.userId,
+    displayName: candidate.displayName,
+    username: typeof candidate.username === 'string' ? candidate.username : '',
+    avatar: typeof candidate.avatar === 'string' ? candidate.avatar : null,
+  };
+}
+
+export function SocketProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+
+  const [connection, setConnection] = useState<ConnectionState>('connecting');
+  const [lobby, setLobby] = useState<RoomSummary[]>([]);
+  const [activeRoom, setActiveRoom] = useState<RoomState | null>(null);
+  const [socketError, setSocketError] = useState<string | null>(null);
+  const [directory, setDirectory] = useState<DirectoryUser[]>([]);
+  const [groupCall, setGroupCall] = useState<GroupCallInfo>({ count: 0, members: [] });
+  const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
+  const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [peers, setPeers] = useState<PeerInfo[]>([]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const activeRoomIntentRef = useRef<number | null>(null);
+  const activeRoomRef = useRef<RoomState | null>(null);
+  const statusRef = useRef<MemberStatus>({ kind: 'idle', endsAt: null, taskTitle: null });
+  const voiceOnRef = useRef(false);
+  const voiceBusyRef = useRef(false);
+  const mutedRef = useRef(false);
+  const activeCallRef = useRef<ActiveCall | null>(null);
+  const incomingCallRef = useRef<IncomingCall | null>(null);
+  const ringTimerRef = useRef<number | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const peerConnsRef = useRef<Map<number, RTCPeerConnection>>(new Map());
+  const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
+  const chatListenersRef = useRef<Set<(message: ChatMessage) => void>>(new Set());
+
+  const updateIncoming = useCallback((call: IncomingCall | null) => {
+    incomingCallRef.current = call;
+    setIncomingCall(call);
+  }, []);
+
+  const send = useCallback((payload: unknown): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  }, []);
+
+  const clearRingTimer = useCallback(() => {
+    if (ringTimerRef.current != null) {
+      window.clearTimeout(ringTimerRef.current);
+      ringTimerRef.current = null;
+    }
+  }, []);
+
+  const closePeer = useCallback((peerId: number) => {
+    const pc = peerConnsRef.current.get(peerId);
+    if (pc) {
+      pc.onicecandidate = null;
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
+      peerConnsRef.current.delete(peerId);
+    }
+    pendingIceRef.current.delete(peerId);
+    setPeers((previous) => previous.filter((peer) => peer.userId !== peerId));
+  }, []);
+
+  const cleanupAllPeers = useCallback(() => {
+    for (const peerId of [...peerConnsRef.current.keys()]) closePeer(peerId);
+    pendingIceRef.current.clear();
+    setPeers([]);
+  }, [closePeer]);
+
+  const flushIce = useCallback(async (peerId: number, pc: RTCPeerConnection) => {
+    const queued = pendingIceRef.current.get(peerId);
+    if (!queued || queued.length === 0 || !pc.remoteDescription) return;
+    pendingIceRef.current.delete(peerId);
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch {
+        // A late or duplicate candidate is safe to ignore.
+      }
+    }
+  }, []);
+
+  const ensurePeer = useCallback(
+    (peer: PeerIdentity): RTCPeerConnection | null => {
+      let pc = peerConnsRef.current.get(peer.userId);
+      if (pc) return pc;
+
+      const stream = localStreamRef.current;
+      if (!stream) return null;
+
+      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      peerConnsRef.current.set(peer.userId, pc);
+      setPeers((previous) =>
+        previous.some((item) => item.userId === peer.userId)
+          ? previous
+          : [
+              ...previous,
+              {
+                userId: peer.userId,
+                username: peer.username,
+                displayName: peer.displayName,
+                avatar: peer.avatar ?? null,
+                stream: null,
+                state: pc!.connectionState,
+              },
+            ],
+      );
+
+      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          send({ type: 'rtc.ice', to: peer.userId, candidate: event.candidate.toJSON() });
+        }
+      };
+      pc.ontrack = (event) => {
+        const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
+        setPeers((previous) =>
+          previous.map((item) =>
+            item.userId === peer.userId ? { ...item, stream: remoteStream } : item,
+          ),
+        );
+      };
+      pc.onconnectionstatechange = () => {
+        if (!pc) return;
+        const state = pc.connectionState;
+        setPeers((previous) =>
+          previous.map((item) => (item.userId === peer.userId ? { ...item, state } : item)),
+        );
+      };
+
+      return pc;
+    },
+    [send],
+  );
+
+  const makeOffer = useCallback(
+    async (peer: PeerIdentity) => {
+      const pc = ensurePeer(peer);
+      if (!pc) return;
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        send({ type: 'rtc.offer', to: peer.userId, sdp: pc.localDescription });
+      } catch {
+        setSocketError('Could not connect the call. Leave the call and join again.');
+      }
+    },
+    [ensurePeer, send],
+  );
+
+  const stopVoice = useCallback(() => {
+    clearRingTimer();
+    voiceOnRef.current = false;
+    voiceBusyRef.current = false;
+    activeCallRef.current = null;
+    setActiveCall(null);
+    setVoiceOn(false);
+    setVoiceBusy(false);
+    setMuted(false);
+    mutedRef.current = false;
+    send({ type: 'voice.leave' });
+    cleanupAllPeers();
+    const stream = localStreamRef.current;
+    localStreamRef.current = null;
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+  }, [cleanupAllPeers, clearRingTimer, send]);
+
+  const startRingTimer = useCallback(
+    (target: ChatUser) => {
+      clearRingTimer();
+      ringTimerRef.current = window.setTimeout(() => {
+        ringTimerRef.current = null;
+        if (!voiceOnRef.current) return;
+        const call = activeCallRef.current;
+        if (call?.scope !== 'dm' || call.target.userId !== target.userId) return;
+        if (peerConnsRef.current.has(target.userId)) return;
+        setVoiceError(`No answer from ${target.displayName}.`);
+        stopVoice();
+      }, 40_000);
+    },
+    [clearRingTimer, stopVoice],
+  );
+
+  const joinCall = useCallback(
+    async (payload: Record<string, unknown>, info: ActiveCall) => {
+      if (voiceBusyRef.current) return;
+      if (voiceOnRef.current) stopVoice();
+      voiceBusyRef.current = true;
+      setVoiceBusy(true);
+      setVoiceError(null);
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+        localStreamRef.current = stream;
+        voiceOnRef.current = true;
+        mutedRef.current = false;
+        setMuted(false);
+        activeCallRef.current = info;
+        setActiveCall(info);
+        setVoiceOn(true);
+        send({ type: 'voice.join', ...payload });
+      } catch (error) {
+        const name = error instanceof DOMException ? error.name : '';
+        if (name === 'NotAllowedError' || name === 'SecurityError') {
+          setVoiceError('Microphone access was blocked. Allow it in your browser and try again.');
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          setVoiceError('No microphone was found on this device.');
+        } else {
+          setVoiceError('Could not start the microphone on this device.');
+        }
+        activeCallRef.current = null;
+        setActiveCall(null);
+      } finally {
+        voiceBusyRef.current = false;
+        setVoiceBusy(false);
+      }
+    },
+    [send, stopVoice],
+  );
+
+  const startVoice = useCallback(async () => {
+    const room = activeRoomRef.current;
+    if (!room) {
+      setVoiceError('Open a room before you start a call.');
+      return;
+    }
+    await joinCall({ scope: 'room', roomId: room.id }, { scope: 'room', roomId: room.id });
+  }, [joinCall]);
+
+  const startGroupVoice = useCallback(async () => {
+    if (voiceOnRef.current && activeCallRef.current?.scope === 'group') return;
+    await joinCall({ scope: 'group' }, { scope: 'group' });
+  }, [joinCall]);
+
+  const startDirectCall = useCallback(
+    async (target: ChatUser) => {
+      await joinCall({ scope: 'dm', toUserId: target.userId }, { scope: 'dm', target });
+    },
+    [joinCall],
+  );
+
+  const acceptIncomingCall = useCallback(async () => {
+    const incoming = incomingCallRef.current;
+    if (!incoming) return;
+    updateIncoming(null);
+    await joinCall(
+      { scope: 'dm', toUserId: incoming.from.userId },
+      { scope: 'dm', target: incoming.from },
+    );
+  }, [joinCall, updateIncoming]);
+
+  const declineIncomingCall = useCallback(() => {
+    const incoming = incomingCallRef.current;
+    if (!incoming) return;
+    updateIncoming(null);
+    send({ type: 'call.decline', fromUserId: incoming.from.userId });
+  }, [send, updateIncoming]);
+
+  const toggleMute = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const nextMuted = !mutedRef.current;
+    mutedRef.current = nextMuted;
+    stream.getAudioTracks().forEach((track) => {
+      track.enabled = !nextMuted;
+    });
+    setMuted(nextMuted);
+  }, []);
+
+  const handleMessage = useCallback(
+    (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const msg = raw as Record<string, unknown>;
+
+      switch (msg.type) {
+        case 'hello': {
+          if (Array.isArray(msg.rooms)) setLobby(msg.rooms as RoomSummary[]);
+          const initialGroup = msg.groupCall as GroupCallInfo | undefined;
+          if (initialGroup && typeof initialGroup.count === 'number') setGroupCall(initialGroup);
+          break;
+        }
+
+        case 'lobby': {
+          if (Array.isArray(msg.rooms)) setLobby(msg.rooms as RoomSummary[]);
+          break;
+        }
+
+        case 'presence': {
+          if (Array.isArray(msg.users)) setDirectory(msg.users as DirectoryUser[]);
+          break;
+        }
+
+        case 'calls.update': {
+          const group = msg.group as GroupCallInfo | undefined;
+          if (group && typeof group.count === 'number') {
+            setGroupCall({
+              count: group.count,
+              members: Array.isArray(group.members) ? (group.members as ChatUser[]) : [],
+            });
+          }
+          break;
+        }
+
+        case 'room.state': {
+          const room = msg.room as RoomState | undefined;
+          if (!room || typeof room.id !== 'number') break;
+          if (activeRoomIntentRef.current === room.id) {
+            activeRoomRef.current = room;
+            setActiveRoom(room);
+          }
+          break;
+        }
+
+        case 'voice.joined': {
+          const list = Array.isArray(msg.peers) ? msg.peers : [];
+          const initialPeers: PeerInfo[] = list
+            .map(peerFrom)
+            .filter((peer): peer is ChatUser => peer !== null)
+            .map((peer) => ({ ...peer, stream: null, state: 'new' as RTCPeerConnectionState }));
+          setPeers((previous) => {
+            const merged = [...initialPeers];
+            for (const existing of previous) {
+              if (!merged.some((item) => item.userId === existing.userId)) merged.push(existing);
+            }
+            return merged;
+          });
+          const call = activeCallRef.current;
+          if (call?.scope === 'dm') {
+            if (initialPeers.some((peer) => peer.userId === call.target.userId)) clearRingTimer();
+            else startRingTimer(call.target);
+          }
+          break;
+        }
+
+        case 'voice.peer-joined': {
+          const peer = peerFrom(msg.peer);
+          if (!peer) break;
+          const call = activeCallRef.current;
+          if (call?.scope === 'dm' && call.target.userId === peer.userId) clearRingTimer();
+          if (voiceOnRef.current) void makeOffer(peer);
+          break;
+        }
+
+        case 'voice.peer-left': {
+          const peerId = Number(msg.userId);
+          if (!Number.isInteger(peerId)) break;
+          closePeer(peerId);
+          const call = activeCallRef.current;
+          if (call?.scope === 'dm' && call.target.userId === peerId && voiceOnRef.current) {
+            setVoiceError(`${call.target.displayName} left the call.`);
+            stopVoice();
+          }
+          break;
+        }
+
+        case 'call.incoming': {
+          const from = peerFrom(msg.from);
+          if (from) updateIncoming({ callKey: String(msg.callKey ?? ''), from });
+          break;
+        }
+
+        case 'call.cancelled': {
+          const incoming = incomingCallRef.current;
+          if (
+            incoming &&
+            (incoming.callKey === msg.callKey || incoming.from.userId === Number(msg.fromUserId))
+          ) {
+            updateIncoming(null);
+          }
+          break;
+        }
+
+        case 'call.declined': {
+          const call = activeCallRef.current;
+          const byUserId = Number(msg.byUserId);
+          if (call?.scope === 'dm' && call.target.userId === byUserId) {
+            clearRingTimer();
+            setVoiceError(`${call.target.displayName} declined the call.`);
+            stopVoice();
+          }
+          break;
+        }
+
+        case 'rtc.offer': {
+          const from = peerFrom(msg.from);
+          if (!from || !voiceOnRef.current || !localStreamRef.current) break;
+          const pc = ensurePeer(from);
+          if (!pc) break;
+          const sdp = msg.sdp as RTCSessionDescriptionInit;
+          void (async () => {
+            try {
+              await pc.setRemoteDescription(sdp);
+              await flushIce(from.userId, pc);
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              send({ type: 'rtc.answer', to: from.userId, sdp: pc.localDescription });
+            } catch {
+              setSocketError('Could not answer the call. Leave the call and join again.');
+            }
+          })();
+          break;
+        }
+
+        case 'rtc.answer': {
+          const from = peerFrom(msg.from);
+          if (!from) break;
+          const pc = peerConnsRef.current.get(from.userId);
+          if (!pc) break;
+          const sdp = msg.sdp as RTCSessionDescriptionInit;
+          void (async () => {
+            try {
+              await pc.setRemoteDescription(sdp);
+              await flushIce(from.userId, pc);
+            } catch {
+              setSocketError('Could not finish connecting the call. Try again.');
+            }
+          })();
+          break;
+        }
+
+        case 'rtc.ice': {
+          const from = peerFrom(msg.from);
+          if (!from || msg.candidate == null) break;
+          const candidate = msg.candidate as RTCIceCandidateInit;
+          const pc = peerConnsRef.current.get(from.userId);
+          if (pc?.remoteDescription) {
+            void pc.addIceCandidate(candidate).catch(() => undefined);
+          } else {
+            const queued = pendingIceRef.current.get(from.userId) ?? [];
+            queued.push(candidate);
+            pendingIceRef.current.set(from.userId, queued);
+          }
+          break;
+        }
+
+        case 'chat.message': {
+          const message = msg.message as ChatMessage | undefined;
+          if (!message || typeof message.id !== 'number') break;
+          for (const listener of [...chatListenersRef.current]) listener(message);
+          break;
+        }
+
+        case 'error': {
+          if (typeof msg.message === 'string') setSocketError(msg.message);
+          break;
+        }
+
+        default:
+          break;
+      }
+    },
+    [
+      clearRingTimer,
+      closePeer,
+      ensurePeer,
+      flushIce,
+      makeOffer,
+      send,
+      startRingTimer,
+      stopVoice,
+      updateIncoming,
+    ],
+  );
+
+  useEffect(() => {
+    if (userId == null) return;
+
+    let disposed = false;
+    let socket: WebSocket | null = null;
+
+    const connect = () => {
+      if (disposed) return;
+      setConnection('connecting');
+      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+      wsRef.current = socket;
+
+      socket.onopen = () => {
+        if (disposed || !socket) return;
+        reconnectAttemptRef.current = 0;
+        setConnection('online');
+        setSocketError(null);
+
+        if (activeRoomIntentRef.current != null) {
+          socket.send(JSON.stringify({ type: 'room.join', roomId: activeRoomIntentRef.current }));
+        }
+        socket.send(JSON.stringify({ type: 'status.update', ...statusRef.current }));
+
+        const call = activeCallRef.current;
+        if (voiceOnRef.current && call) {
+          if (!localStreamRef.current) {
+            voiceOnRef.current = false;
+            activeCallRef.current = null;
+            setVoiceOn(false);
+            setActiveCall(null);
+          } else if (call.scope === 'room') {
+            socket.send(JSON.stringify({ type: 'voice.join', scope: 'room', roomId: call.roomId }));
+          } else if (call.scope === 'group') {
+            socket.send(JSON.stringify({ type: 'voice.join', scope: 'group' }));
+          } else {
+            socket.send(
+              JSON.stringify({ type: 'voice.join', scope: 'dm', toUserId: call.target.userId }),
+            );
+          }
+        }
+      };
+
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        try {
+          handleMessage(JSON.parse(String(event.data)));
+        } catch {
+          // Ignore messages that are not valid JSON.
+        }
+      };
+
+      socket.onclose = (event) => {
+        if (disposed) return;
+        wsRef.current = null;
+        cleanupAllPeers();
+        clearRingTimer();
+        updateIncoming(null);
+
+        if (event.code === 4000) {
+          setConnection('replaced');
+          voiceOnRef.current = false;
+          voiceBusyRef.current = false;
+          activeCallRef.current = null;
+          setVoiceOn(false);
+          setVoiceBusy(false);
+          setActiveCall(null);
+          const stream = localStreamRef.current;
+          localStreamRef.current = null;
+          if (stream) stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        setConnection('offline');
+        const delay = Math.min(8000, 600 * 2 ** reconnectAttemptRef.current);
+        reconnectAttemptRef.current += 1;
+        reconnectTimerRef.current = window.setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimerRef.current != null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (socket) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.close();
+      }
+      wsRef.current = null;
+      cleanupAllPeers();
+      clearRingTimer();
+      updateIncoming(null);
+      const stream = localStreamRef.current;
+      localStreamRef.current = null;
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      voiceOnRef.current = false;
+      voiceBusyRef.current = false;
+      activeCallRef.current = null;
+    };
+  }, [userId, handleMessage, cleanupAllPeers, clearRingTimer, updateIncoming]);
+
+  const joinRoom = useCallback(
+    (roomId: number) => {
+      if (
+        activeRoomIntentRef.current !== roomId &&
+        voiceOnRef.current &&
+        activeCallRef.current?.scope === 'room'
+      ) {
+        stopVoice();
+      }
+      if (activeRoomIntentRef.current !== roomId) {
+        activeRoomRef.current = null;
+        setActiveRoom(null);
+      }
+      activeRoomIntentRef.current = roomId;
+      setSocketError(null);
+      send({ type: 'room.join', roomId });
+    },
+    [send, stopVoice],
+  );
+
+  const leaveRoom = useCallback(() => {
+    if (voiceOnRef.current && activeCallRef.current?.scope === 'room') stopVoice();
+    activeRoomIntentRef.current = null;
+    activeRoomRef.current = null;
+    setActiveRoom(null);
+    setSocketError(null);
+    send({ type: 'room.leave' });
+  }, [send, stopVoice]);
+
+  const setStatus = useCallback(
+    (status: MemberStatus) => {
+      statusRef.current = status;
+      send({ type: 'status.update', ...status });
+    },
+    [send],
+  );
+
+  const sendChat = useCallback(
+    (toUserId: number | null, body: string): boolean => {
+      const clean = body.trim();
+      if (!clean) return false;
+      return send({ type: 'chat.send', toUserId, body: clean });
+    },
+    [send],
+  );
+
+  const subscribeChat = useCallback((listener: (message: ChatMessage) => void) => {
+    chatListenersRef.current.add(listener);
+    return () => {
+      chatListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const value = useMemo<SocketContextValue>(
+    () => ({
+      connection,
+      lobby,
+      activeRoom,
+      socketError,
+      directory,
+      groupCall,
+      incomingCall,
+      activeCall,
+      voiceOn,
+      muted,
+      voiceBusy,
+      voiceError,
+      peers,
+      joinRoom,
+      leaveRoom,
+      startVoice,
+      stopVoice,
+      toggleMute,
+      setStatus,
+      startGroupVoice,
+      startDirectCall,
+      acceptIncomingCall,
+      declineIncomingCall,
+      sendChat,
+      subscribeChat,
+    }),
+    [
+      connection,
+      lobby,
+      activeRoom,
+      socketError,
+      directory,
+      groupCall,
+      incomingCall,
+      activeCall,
+      voiceOn,
+      muted,
+      voiceBusy,
+      voiceError,
+      peers,
+      joinRoom,
+      leaveRoom,
+      startVoice,
+      stopVoice,
+      toggleMute,
+      setStatus,
+      startGroupVoice,
+      startDirectCall,
+      acceptIncomingCall,
+      declineIncomingCall,
+      sendChat,
+      subscribeChat,
+    ],
+  );
+
+  return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;
+}
+
+export function useSocket(): SocketContextValue {
+  const context = useContext(SocketContext);
+  if (!context) throw new Error('useSocket must be used inside SocketProvider');
+  return context;
+}

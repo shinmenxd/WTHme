@@ -1,0 +1,30 @@
+{
+  "name": "study-nook",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c green,cyan \"node --watch server/index.js\" \"vite --host 127.0.0.1\"",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.js",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/epilogue": "^5.3.1",
+    "@fontsource-variable/fraunces": "^5.3.2",
+    "express": "^5.3.0",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.4"
+  }
+}
