@@ -167,28 +167,113 @@ test('rooms: create a room and join it with a second user', async () => {
   await expect(page.locator('.member-grid')).toContainText('Bob');
 });
 
-test('group chat and private chat work between two users', async () => {
-  // Group chat.
-  await page.goto('/chat');
-  await page.locator('#chat-input').fill('Hello everyone from Alice');
-  await page.getByRole('button', { name: 'Send' }).click();
+test('private room needs an invite and the shared timer stays in sync', async () => {
+  await page.goto('/rooms');
+  await page.locator('#room-name').fill('Quiet Library');
+  await page.locator('#room-visibility').selectOption('private');
+  await page.getByRole('button', { name: 'Create room' }).click();
+  await expect(page).toHaveURL(/\/rooms\/\d+$/);
+  const privateRoomUrl = page.url();
+  await expect(page.locator('.room-head')).toContainText('Private room');
+
+  // A direct link is not enough for a private room.
+  await bobPage.goto(privateRoomUrl);
+  await expect(bobPage.getByRole('heading', { name: 'Could not open this room.' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Copy invite link' }).first().click();
+  await expect(page.locator('.toast')).toContainText('Invite link copied');
+  const inviteUrl = await page.evaluate(() => navigator.clipboard.readText());
+  expect(inviteUrl).toContain('/invite/');
+
+  await bobPage.goto(inviteUrl);
+  await expect(bobPage).toHaveURL(privateRoomUrl);
+  await expect(bobPage.locator('.member-grid')).toContainText('Alice');
+  await expect(bobPage.locator('.member-grid')).toContainText('Bob');
+
+  // Only Alice owns the room, so only Alice gets timer controls.
+  await expect(bobPage.locator('.shared-timer-card')).toContainText('Only the owner or a moderator');
+  await page.locator('.shared-timer-card').getByRole('button', { name: 'Start' }).click();
+  await expect(bobPage.locator('.shared-timer-card')).toContainText('Running for everyone');
+  await page.locator('.shared-timer-card').getByRole('button', { name: 'Pause' }).click();
+  await expect(bobPage.locator('.shared-timer-card')).toContainText('Paused by the owner');
+  await page.locator('.shared-timer-card').getByRole('button', { name: 'Resume' }).click();
+  await page.locator('.shared-timer-card').getByRole('button', { name: 'Finish' }).click();
+  await expect(bobPage.locator('.shared-timer-card')).toContainText('Short break');
+});
+
+test('room chat and private chat work between two users', async () => {
+  await page.goto(roomUrl);
+  await bobPage.goto(roomUrl);
+  await page.locator('#room-chat-input').fill('Hello room from Alice');
+  await page.locator('.room-chat-card').getByRole('button', { name: 'Send' }).click();
+  await expect(bobPage.locator('.room-messages')).toContainText('Hello room from Alice');
+
+  await bobPage.locator('#room-chat-input').fill('Hi Alice, good to see you');
+  await bobPage.locator('.room-chat-card').getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('.room-messages')).toContainText('Hi Alice, good to see you');
+
+  // Private chat is separate from room chat.
   await bobPage.goto('/chat');
-  await expect(bobPage.locator('.chat-messages')).toContainText('Hello everyone from Alice');
-
-  // Bob replies in the group.
-  await bobPage.locator('#chat-input').fill('Hi Alice, good to see you');
-  await bobPage.getByRole('button', { name: 'Send' }).click();
-  await expect(page.locator('.chat-messages')).toContainText('Hi Alice, good to see you');
-
-  // Private chat: Bob opens Alice's thread and sends a message.
   await bobPage.locator('.chat-person', { hasText: 'Alice' }).click();
   await bobPage.locator('#chat-input').fill('Private note for Alice');
   await bobPage.getByRole('button', { name: 'Send' }).click();
   await expect(bobPage.locator('.chat-messages')).toContainText('Private note for Alice');
 
+  await page.goto('/chat');
   await page.locator('.chat-person', { hasText: 'Bob' }).click();
   await expect(page.locator('.chat-messages')).toContainText('Private note for Alice');
-  await expect(page.locator('.chat-messages')).not.toContainText('Hello everyone from Alice');
+  await expect(page.locator('.chat-messages')).not.toContainText('Hello room from Alice');
+});
+
+test('account recovery, legal pages and account settings are reachable', async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: BASE, viewport: { width: 1366, height: 900 } });
+  const recoveryPage = await context.newPage();
+  await recoveryPage.goto('/');
+  await recoveryPage.getByRole('tab', { name: 'Create account' }).click();
+  await recoveryPage.locator('#displayName').fill('Carol');
+  await recoveryPage.locator('#username').fill('carol_e2e');
+  await recoveryPage.locator('#email').fill('carol@example.com');
+  await recoveryPage.locator('#password').fill(PASSWORD);
+  await recoveryPage.locator('form button[type="submit"]').click();
+  await expect(recoveryPage.locator('.topbar')).toBeVisible();
+
+  // The dev mail outbox stands in for the inbox in this test server.
+  const mail = await recoveryPage.request.get('/api/dev/mail');
+  const messages = (await mail.json()).messages as { text: string }[];
+  const verifyText = [...messages].reverse().find((message) => message.text.includes('verifyEmail='))?.text ?? '';
+  const verifyUrl = verifyText.match(/https?:\/\/[^\s]+verifyEmail=[^\s]+/)?.[0];
+  expect(verifyUrl).toBeTruthy();
+  await recoveryPage.goto(verifyUrl!);
+  await expect(recoveryPage.locator('.topbar')).toBeVisible();
+
+  await recoveryPage.getByRole('button', { name: 'Edit your profile' }).click();
+  await expect(recoveryPage.locator('.account-settings')).toContainText('carol@example.com is verified');
+  await expect(recoveryPage.locator('.account-settings')).toContainText('Active sessions');
+  await expect(recoveryPage.getByRole('button', { name: 'Download my data' })).toBeVisible();
+  await recoveryPage.getByRole('button', { name: 'Close profile editor' }).click();
+
+  await recoveryPage.getByRole('button', { name: 'Sign out' }).click();
+  await recoveryPage.getByRole('button', { name: 'Forgot password?' }).click();
+  await recoveryPage.locator('#email').fill('carol@example.com');
+  await recoveryPage.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(recoveryPage.locator('.form-success')).toBeVisible();
+
+  const resetMail = await recoveryPage.request.get('/api/dev/mail');
+  const resetMessages = (await resetMail.json()).messages as { text: string }[];
+  const resetText = [...resetMessages].reverse().find((message) => message.text.includes('/reset-password?token='))?.text ?? '';
+  const resetUrl = resetText.match(/https?:\/\/[^\s]+\/reset-password\?token=[^\s]+/)?.[0];
+  expect(resetUrl).toBeTruthy();
+  await recoveryPage.goto(resetUrl!);
+  await recoveryPage.locator('#new-password').fill('newpass123');
+  await recoveryPage.locator('#confirm-password').fill('newpass123');
+  await recoveryPage.getByRole('button', { name: 'Change password' }).click();
+  await expect(recoveryPage.locator('.account-card')).toContainText('Your password has been changed');
+
+  await recoveryPage.goto('/privacy');
+  await expect(recoveryPage.getByRole('heading', { name: 'Privacy Policy' })).toBeVisible();
+  await recoveryPage.goto('/terms');
+  await expect(recoveryPage.getByRole('heading', { name: 'Terms of Use' })).toBeVisible();
+  await context.close();
 });
 
 test('learning log: add, edit metadata, immutable time, stats, public link, CV and auto entries', async () => {
@@ -242,7 +327,7 @@ test('learning log: add, edit metadata, immutable time, stats, public link, CV a
   const publicText = await anonPage.locator('body').innerText();
   expect(publicText).not.toContain('Read chapter 2');
   expect(publicText).not.toContain('Private note for Alice');
-  expect(publicText).not.toContain('Hello everyone from Alice');
+  expect(publicText).not.toContain('Hello room from Alice');
   expect(publicText).not.toContain(trackerToken);
   expect(publicText).not.toContain(PASSWORD);
   await expect(anonPage.locator('.share-source-note')).toContainText('Self-logged');

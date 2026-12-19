@@ -44,7 +44,7 @@ function memberStatusLabel(member: RoomMember, now: number, inCall: boolean): { 
   return { text: inCall ? 'In the call' : 'Here', tone: 'idle' };
 }
 
-const PHASE_LABELS = { focus: 'Focus', short: 'Short break', long: 'Long break' } as const;
+const PHASE_LABELS = { focus: 'Focus', short_break: 'Short break', long_break: 'Long break' } as const;
 
 export function RoomPage() {
   const roomId = Number(useParams().roomId);

@@ -97,7 +97,7 @@ export type RoomMemberRecord = {
 
 export type RoomTimer = {
   status: 'idle' | 'running' | 'paused';
-  phase: 'focus' | 'short' | 'long';
+  phase: 'focus' | 'short_break' | 'long_break';
   round: number;
   durationSeconds: number;
   elapsedSeconds: number;
