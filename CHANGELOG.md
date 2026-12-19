@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2 — 2026-12-19
+
+- Refresh the interface with translucent glass surfaces, softer controls
+  and cleaner system typography in light and dark mode.
+
 ## 1.1.1 — 2026-12-19
 
 - Give the Windows installer and portable app separate filenames so both are
