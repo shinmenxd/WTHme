@@ -30,7 +30,7 @@ app, and not a timer that forgets everything when the round ends.
 
 Wthme is that place. You pick a task, start a round, and your friends can see
 that you are focusing and what you are working on. Rooms have their own chat,
-voice call and shared timer. When you finish, the time goes into your tasks
+voice call, screen sharing and shared timer. When you finish, the time goes into your tasks
 and your learning log, so the day adds up to something you can look back on.
 
 ## Download
@@ -49,6 +49,10 @@ Pick one file for your computer:
 The desktop app contains the whole program — interface, server and database —
 so you do not need Node.js or a separate setup. Your account and study data
 stay in your computer's app-data folder.
+
+The installed app checks GitHub for updates when it starts and every six
+hours. New versions download in the background; Wthme asks before restarting
+to install, and you can also use **Wthme → Check for updates** at any time.
 
 > The builds are not code-signed yet, so Windows SmartScreen or macOS
 > Gatekeeper may show a warning the first time you open the app.
@@ -87,10 +91,12 @@ or connects the desktop app to it from **Server settings**. See
 
 ![A Wthme study room with voice call controls and member focus status](docs/images/room.webp)
 
-### Chat and voice calls
+### Chat, voice calls and screen sharing
 
 - Member-only room chat and private messages.
-- Room and private voice calls over WebRTC, with mute, deafen and speaking
+- Room and private voice calls over WebRTC, with mute, deafen, speaking
+  indicators and screen sharing capped at 720p, 15 FPS and about 0.9 Mbps
+  so games and study apps keep their frame rate.
   indicators.
 - Block and report controls for users, messages and rooms. Admins review
   reports inside the app.
@@ -205,7 +211,7 @@ npm run backup
 | Interface | React 19, TypeScript, Vite |
 | Server | Node.js, Express 5, WebSocket (`ws`) |
 | Database | SQLite through Node's built-in `node:sqlite` |
-| Voice | Peer-to-peer WebRTC with STUN/TURN |
+| Voice and screen share | Peer-to-peer WebRTC with STUN/TURN |
 | Desktop | Electron, packaging the same server and interface |
 | Trackers | PowerShell helper for Windows, Manifest V3 browser extension |
 

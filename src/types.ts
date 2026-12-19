@@ -192,6 +192,7 @@ export type PeerInfo = {
   displayName: string;
   avatar?: string | null;
   stream: MediaStream | null;
+  screenStream?: MediaStream | null;
   state: RTCPeerConnectionState;
   speaking?: boolean;
 };

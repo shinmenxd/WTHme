@@ -36,6 +36,8 @@ jobs:
             release/desktop/*.zip
             release/desktop/*.AppImage
             release/desktop/*.deb
+            release/desktop/*.yml
+            release/desktop/*.blockmap
           if-no-files-found: error
 
   release:

@@ -12,6 +12,8 @@ import {
   Lock,
   Mic,
   MicOff,
+  MonitorUp,
+  MonitorX,
   Pause,
   Phone,
   PhoneOff,
@@ -29,6 +31,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { MODE_LABELS, useStudy } from '../context/PomodoroContext';
 import { Avatar } from '../components/Avatar';
+import { ScreenShareViews } from '../components/ScreenShare';
 import { formatChatTime, formatClock, plural } from '../lib/format';
 import type { ChatMessage, RoomDetails, RoomInvite, RoomMember, RoomMemberRecord } from '../types';
 
@@ -321,10 +324,12 @@ export function RoomPage() {
                 <>
                   <button type="button" className="btn btn-on-dark" onClick={socket.toggleMute}>{socket.muted || socket.deafened ? <MicOff size={18} /> : <Mic size={18} />}{socket.muted || socket.deafened ? 'Unmute' : 'Mute'}</button>
                   <button type="button" className="btn btn-on-dark" onClick={socket.toggleDeafen}>{socket.deafened ? <Volume2 size={18} /> : <VolumeX size={18} />}{socket.deafened ? 'Undeafen' : 'Deafen'}</button>
+                  <button type="button" className="btn btn-on-dark" onClick={() => void socket.toggleScreenShare()}>{socket.sharingScreen ? <MonitorX size={18} /> : <MonitorUp size={18} />}{socket.sharingScreen ? 'Stop sharing' : 'Share screen'}</button>
                   <button type="button" className="btn btn-leave-call" onClick={socket.stopVoice}><PhoneOff size={18} />Leave call</button>
                 </>
               )}
             </div>
+            <ScreenShareViews localStream={socket.localScreenStream} peers={socket.peers} />
             <div className="member-grid">
               {members.map((member) => {
                 const isSelf = member.userId === user.id;
@@ -351,7 +356,7 @@ export function RoomPage() {
                 </div>
               )}
             </div>
-            <p className="voice-note"><Info size={15} /><span>Only members of this room can join its call. Voice uses your microphone and is not recorded.</span></p>
+            <p className="voice-note"><Info size={15} /><span>Only members of this room can join its call. Voice and screen share are peer-to-peer and are not recorded. Screen share is capped at 720p and 15 FPS to keep your PC light.</span></p>
             <div className="remote-audio" aria-hidden="true">
               {socket.peers.map((peer) => peer.stream ? (
                 <audio key={peer.userId} autoPlay playsInline muted={socket.deafened} ref={(element) => { if (element && element.srcObject !== peer.stream) element.srcObject = peer.stream; }} />

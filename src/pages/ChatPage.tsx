@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, Flag, LoaderCircle, MessageCircle, Mic, MicOff, Phone, PhoneOff, Send, Users, Volume2, VolumeX } from 'lucide-react';
+import { Ban, Flag, LoaderCircle, MessageCircle, Mic, MicOff, MonitorUp, MonitorX, Phone, PhoneOff, Send, Users, Volume2, VolumeX } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
+import { ScreenShareViews } from '../components/ScreenShare';
 import { formatChatTime } from '../lib/format';
 import type { BlockedUser, ChatMessage, ReportReason } from '../types';
 
@@ -205,6 +206,7 @@ export function ChatPage() {
                     <span className="call-live"><span className="live-dot" />{dmPeer?.state === 'connected' ? `In call with ${activeTarget.displayName}` : `Calling ${activeTarget.displayName}…`}{socket.speaking && <span className="speaking-pill">Speaking</span>}</span>
                     <button type="button" className="btn btn-soft btn-small" onClick={socket.toggleMute}>{socket.muted || socket.deafened ? <MicOff size={16} /> : <Mic size={16} />}{socket.muted || socket.deafened ? 'Unmute' : 'Mute'}</button>
                     <button type="button" className="btn btn-soft btn-small" onClick={socket.toggleDeafen}>{socket.deafened ? <Volume2 size={16} /> : <VolumeX size={16} />}{socket.deafened ? 'Undeafen' : 'Deafen'}</button>
+                    <button type="button" className="btn btn-soft btn-small" onClick={() => void socket.toggleScreenShare()}>{socket.sharingScreen ? <MonitorX size={16} /> : <MonitorUp size={16} />}{socket.sharingScreen ? 'Stop sharing' : 'Share screen'}</button>
                     <button type="button" className="btn btn-leave-light btn-small" onClick={socket.stopVoice}><PhoneOff size={16} />Leave</button>
                   </>
                 ) : (
@@ -232,6 +234,7 @@ export function ChatPage() {
           {(socket.voiceError || error) && <p className="chat-call-error" role="alert">{socket.voiceError ?? error}</p>}
           {notice && <p className="chat-notice" role="status">{notice}</p>}
 
+          <ScreenShareViews localStream={socket.localScreenStream} peers={socket.peers} />
           <div className="chat-messages" ref={listRef} aria-live="polite">
             {loading && activeMessages.length === 0 ? (
               <div className="chat-loading"><LoaderCircle size={20} className="spin" /><span>Loading messages…</span></div>

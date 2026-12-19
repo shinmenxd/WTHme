@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer, dialog, ipcMain, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
+const { checkForUpdates, startAutoUpdater } = require('./updater.cjs');
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -175,6 +176,7 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: true,
     },
   });
 
@@ -238,6 +240,7 @@ function buildMenu() {
     {
       label: 'Wthme',
       submenu: [
+        { label: 'Check for updates…', click: () => void checkForUpdates(true) },
         { label: 'Server settings…', click: openSettings },
         {
           label: 'Copy Wthme address',
@@ -281,6 +284,13 @@ ipcMain.handle('desktop:save-settings', async (_event, input) => {
   return { ok: true };
 });
 
+// Wthme is a study companion, not a game: keep GPU use low so other apps
+// keep their frame rate. Software compositing is plenty for this UI, while
+// WebRTC still uses the platform codecs for voice and screen share.
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-gpu-compositing');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -293,7 +303,24 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
+    session.defaultSession.setDisplayMediaRequestHandler(
+      async (_request, callback) => {
+        try {
+          const sources = await desktopCapturer.getSources({
+            types: ['screen', 'window'],
+            thumbnailSize: { width: 0, height: 0 },
+            fetchWindowIcons: false,
+          });
+          const screen = sources.find((source) => source.id.startsWith('screen:')) ?? sources[0];
+          callback(screen ? { video: screen } : {});
+        } catch {
+          callback({});
+        }
+      },
+      { useSystemPicker: true },
+    );
     buildMenu();
+    startAutoUpdater();
     try {
       await loadApp();
     } catch (error) {

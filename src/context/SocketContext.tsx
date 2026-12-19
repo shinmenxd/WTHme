@@ -38,6 +38,8 @@ type SocketContextValue = {
   speaking: boolean;
   voiceBusy: boolean;
   voiceError: string | null;
+  sharingScreen: boolean;
+  localScreenStream: MediaStream | null;
   peers: PeerInfo[];
   joinRoom: (roomId: number) => void;
   leaveRoom: () => void;
@@ -45,6 +47,7 @@ type SocketContextValue = {
   stopVoice: () => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
+  toggleScreenShare: () => Promise<void>;
   setStatus: (status: MemberStatus) => void;
   startDirectCall: (target: ChatUser) => Promise<void>;
   acceptIncomingCall: () => Promise<void>;
@@ -92,6 +95,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [speaking, setSpeaking] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [sharingScreen, setSharingScreen] = useState(false);
+  const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [peers, setPeers] = useState<PeerInfo[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -111,6 +116,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const incomingCallRef = useRef<IncomingCall | null>(null);
   const ringTimerRef = useRef<number | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const peerIdentitiesRef = useRef<Map<number, PeerIdentity>>(new Map());
   const peerConnsRef = useRef<Map<number, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const chatListenersRef = useRef<Set<(message: ChatMessage) => void>>(new Set());
@@ -226,6 +233,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       peerConnsRef.current.delete(peerId);
     }
     pendingIceRef.current.delete(peerId);
+    peerIdentitiesRef.current.delete(peerId);
     setPeers((previous) => previous.filter((peer) => peer.userId !== peerId));
   }, []);
 
@@ -248,6 +256,22 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const tuneScreenSender = useCallback(async (sender: RTCRtpSender) => {
+    try {
+      const params = sender.getParameters();
+      params.degradationPreference = 'maintain-framerate';
+      params.encodings = (params.encodings?.length ? params.encodings : [{}]).map((encoding) => ({
+        ...encoding,
+        maxBitrate: 900_000,
+        maxFramerate: 15,
+        scaleResolutionDownBy: Math.max(1, encoding.scaleResolutionDownBy ?? 1),
+      }));
+      await sender.setParameters(params);
+    } catch {
+      // Capture constraints still cap the share when sender tuning is unavailable.
+    }
+  }, []);
+
   const ensurePeer = useCallback(
     (peer: PeerIdentity): RTCPeerConnection | null => {
       let pc = peerConnsRef.current.get(peer.userId);
@@ -255,6 +279,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
       const stream = localStreamRef.current;
       if (!stream) return null;
+      peerIdentitiesRef.current.set(peer.userId, peer);
 
       pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
       peerConnsRef.current.set(peer.userId, pc);
@@ -269,6 +294,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
                 displayName: peer.displayName,
                 avatar: peer.avatar ?? null,
                 stream: null,
+                screenStream: null,
                 state: pc!.connectionState,
                 speaking: false,
               },
@@ -276,6 +302,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       );
 
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      const screen = screenStreamRef.current;
+      if (screen) {
+        for (const track of screen.getVideoTracks()) {
+          const sender = pc.addTrack(track, screen);
+          void tuneScreenSender(sender);
+        }
+      }
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
@@ -284,9 +317,23 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       };
       pc.ontrack = (event) => {
         const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
+        const isScreen = event.track.kind === 'video';
+        if (isScreen) {
+          event.track.onended = () => {
+            setPeers((previous) =>
+              previous.map((item) =>
+                item.userId === peer.userId ? { ...item, screenStream: null } : item,
+              ),
+            );
+          };
+        }
         setPeers((previous) =>
           previous.map((item) =>
-            item.userId === peer.userId ? { ...item, stream: remoteStream } : item,
+            item.userId === peer.userId
+              ? isScreen
+                ? { ...item, screenStream: remoteStream }
+                : { ...item, stream: remoteStream }
+              : item,
           ),
         );
       };
@@ -300,7 +347,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
       return pc;
     },
-    [send],
+    [send, tuneScreenSender],
   );
 
   const makeOffer = useCallback(
@@ -318,6 +365,68 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [ensurePeer, send],
   );
 
+  const stopScreenShare = useCallback(async (renegotiate = true) => {
+    const screen = screenStreamRef.current;
+    screenStreamRef.current = null;
+    setSharingScreen(false);
+    setLocalScreenStream(null);
+    if (!screen) return;
+    const tracks = screen.getVideoTracks();
+    for (const [peerId, pc] of peerConnsRef.current) {
+      for (const sender of pc.getSenders()) {
+        if (sender.track && tracks.includes(sender.track)) pc.removeTrack(sender);
+      }
+      if (renegotiate) {
+        const identity = peerIdentitiesRef.current.get(peerId);
+        if (identity) void makeOffer(identity);
+      }
+    }
+    tracks.forEach((track) => track.stop());
+  }, [makeOffer]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (screenStreamRef.current) {
+      await stopScreenShare(true);
+      return;
+    }
+    if (!voiceOnRef.current) {
+      setVoiceError('Join the call before sharing your screen.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setVoiceError('Screen sharing is not supported in this browser.');
+      return;
+    }
+    try {
+      const screen = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 15, max: 15 },
+        },
+        audio: false,
+      });
+      const [track] = screen.getVideoTracks();
+      if (!track) throw new Error('No screen track');
+      track.contentHint = 'detail';
+      screenStreamRef.current = screen;
+      setSharingScreen(true);
+      setLocalScreenStream(screen);
+      track.onended = () => void stopScreenShare(true);
+      for (const [peerId, pc] of peerConnsRef.current) {
+        const sender = pc.addTrack(track, screen);
+        await tuneScreenSender(sender);
+        const identity = peerIdentitiesRef.current.get(peerId);
+        if (identity) await makeOffer(identity);
+      }
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : '';
+      if (name !== 'NotAllowedError' && name !== 'AbortError') {
+        setVoiceError('Could not start screen sharing on this device.');
+      }
+    }
+  }, [makeOffer, stopScreenShare, tuneScreenSender]);
+
   const stopVoice = useCallback(() => {
     clearRingTimer();
     voiceOnRef.current = false;
@@ -331,12 +440,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     setDeafened(false);
     deafenedRef.current = false;
     stopSpeakingDetection();
+    void stopScreenShare(false);
     send({ type: 'voice.leave' });
     cleanupAllPeers();
     const stream = localStreamRef.current;
     localStreamRef.current = null;
     if (stream) stream.getTracks().forEach((track) => track.stop());
-  }, [cleanupAllPeers, clearRingTimer, send, stopSpeakingDetection]);
+  }, [cleanupAllPeers, clearRingTimer, send, stopScreenShare, stopSpeakingDetection]);
 
   const startRingTimer = useCallback(
     (target: ChatUser) => {
@@ -491,6 +601,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
             .map((peer) => ({
               ...peer,
               stream: null,
+              screenStream: null,
               state: 'new' as RTCPeerConnectionState,
               speaking: false,
             }));
@@ -861,6 +972,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       speaking,
       voiceBusy,
       voiceError,
+      sharingScreen,
+      localScreenStream,
       peers,
       joinRoom,
       leaveRoom,
@@ -868,6 +981,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       stopVoice,
       toggleMute,
       toggleDeafen,
+      toggleScreenShare,
       setStatus,
       startDirectCall,
       acceptIncomingCall,
@@ -891,6 +1005,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       speaking,
       voiceBusy,
       voiceError,
+      sharingScreen,
+      localScreenStream,
       peers,
       joinRoom,
       leaveRoom,
@@ -898,6 +1014,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       stopVoice,
       toggleMute,
       toggleDeafen,
+      toggleScreenShare,
       setStatus,
       startDirectCall,
       acceptIncomingCall,

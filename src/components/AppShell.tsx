@@ -10,6 +10,8 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  MonitorUp,
+  MonitorX,
   Moon,
   Pencil,
   Phone,
@@ -47,6 +49,8 @@ export function AppShell() {
     speaking,
     toggleMute,
     toggleDeafen,
+    sharingScreen,
+    toggleScreenShare,
     stopVoice,
   } = useSocket();
   const { notice, dismissNotice } = useStudy();
@@ -218,6 +222,10 @@ export function AppShell() {
               <VolumeX size={15} aria-hidden="true" />
             )}
             {deafened ? 'Undeafen' : 'Deafen'}
+          </button>
+          <button type="button" className="btn btn-small call-bar-btn" onClick={() => void toggleScreenShare()}>
+            {sharingScreen ? <MonitorX size={15} aria-hidden="true" /> : <MonitorUp size={15} aria-hidden="true" />}
+            {sharingScreen ? 'Stop share' : 'Share'}
           </button>
           <button type="button" className="btn btn-small call-bar-btn call-bar-leave" onClick={stopVoice}>
             <PhoneOff size={15} aria-hidden="true" />

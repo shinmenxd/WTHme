@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 — 2026-12-19
+
+- Add low-impact screen sharing in room and private calls, capped at
+  720p, 15 FPS and about 0.9 Mbps, plus lighter glass/GPU rendering.
+- Add desktop auto-update from GitHub releases, with a manual
+  **Check for updates** menu item. Updates download in the background and
+  install on restart or when the app quits.
+
 ## 1.1.3 — 2026-12-19
 
 - Trim unused mockups and screenshots, compress the README images, lazy-load

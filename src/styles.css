@@ -7534,3 +7534,50 @@ textarea,
 body::before {
   opacity: 0.015;
 }
+
+
+/* Low-resource pass: keep the glass look, but spend far less GPU on it. */
+.ambient { display: none !important; }
+body::before, body::after { animation: none !important; }
+.card, .glass-panel, .topbar, .call-bar, .voice-stage, .chat-main, .room-chat-card {
+  backdrop-filter: blur(8px) saturate(125%);
+  -webkit-backdrop-filter: blur(8px) saturate(125%);
+}
+.member-tile, .task-row, .chat-bubble, .text-input, .btn {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  *, *::before, *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+.screen-share-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  margin: 16px 0;
+}
+.screen-share-tile {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(120, 120, 120, .25));
+  border-radius: 18px;
+  background: #05070d;
+}
+.screen-share-tile video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #05070d;
+}
+.screen-share-tile figcaption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  color: #eef3ff;
+  font-size: .86rem;
+}
