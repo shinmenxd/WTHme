@@ -20,8 +20,6 @@ and keep a record of what you actually learned.
 
 </div>
 
-![Wthme focus page with a running timer, today's progress and study rooms](docs/images/focus-light.webp)
-
 ## Why I built this
 
 Studying alone is easy to start and hard to keep going. I wanted one place
@@ -89,8 +87,6 @@ or connects the desktop app to it from **Server settings**. See
 - Member roles, invite links with expiry and use limits, remove/ban controls,
   and ownership transfer.
 
-![A Wthme study room with voice call controls and member focus status](docs/images/room.webp)
-
 ### Chat, voice calls and screen sharing
 
 - Member-only room chat and private messages.
@@ -110,8 +106,6 @@ or connects the desktop app to it from **Server settings**. See
 - **Recorded time cannot be edited later.** You can change the name, type or
   topic, or delete the entry, but the minutes and day stay as recorded. This
   is enforced in the interface, the API and the database itself.
-
-![Learning log with charts, auto-tracked entries and recent activity](docs/images/learning-full.webp)
 
 ### Automatic time tracking
 
@@ -140,8 +134,6 @@ all at once.
 - Per-user timezone, so your study day follows your clock, not the server's.
 - Public stats show numbers only — never chats, tasks, email or tokens.
 - Light and dark mode, saved in the browser.
-
-![Wthme in dark mode](docs/images/focus-dark.webp)
 
 ## Run it yourself
 
@@ -226,7 +218,7 @@ desktop/             Electron desktop app
 pc-tracker/          Windows automatic time tracker
 tracker-extension/   Chrome/Edge automatic time tracker
 tests/               Unit, API, realtime, security and Playwright tests
-docs/                Deployment notes and screenshots
+docs/                Deployment notes
 ```
 
 ## Development
