@@ -17,3 +17,5 @@ pc-tracker/queue.json
 pc-tracker/pause.flag
 pc-tracker/exclude.txt
 pc-tracker/start-tracker.log
+
+release/

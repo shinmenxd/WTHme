@@ -49,10 +49,50 @@ if (Test-Path $ConfigPath) {
   }
 }
 
+function Protect-TrackerToken([string]$plain) {
+  # Windows PowerShell encrypts SecureString with DPAPI for this Windows user.
+  $secure = ConvertTo-SecureString $plain -AsPlainText -Force
+  return ConvertFrom-SecureString $secure
+}
+
+function Unprotect-TrackerToken([string]$protected) {
+  try {
+    $secure = ConvertTo-SecureString $protected
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+      return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    } finally {
+      [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+    }
+  } catch {
+    return ''
+  }
+}
+
+function Save-TrackerConfig([string]$serverUrl, [string]$plainToken) {
+  $saved = [ordered]@{
+    serverUrl = $serverUrl
+    tokenProtected = Protect-TrackerToken $plainToken
+  }
+  if ($config -and $config.collectTitles -eq $true) { $saved.collectTitles = $true }
+  if ($config -and $config.excludeApps) { $saved.excludeApps = @($config.excludeApps) }
+  $saved | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
+}
+
 if (-not $Server) {
   if ($config -and $config.serverUrl) { $Server = [string]$config.serverUrl } else { $Server = 'http://127.0.0.1:8787' }
 }
-if (-not $Token -and $config -and $config.token) { $Token = [string]$config.token }
+if (-not $Token -and $config -and $config.tokenProtected) {
+  $Token = Unprotect-TrackerToken ([string]$config.tokenProtected)
+}
+if (-not $Token -and $config -and $config.token) {
+  # Older versions saved a plain token. Use it once, then rewrite the config
+  # with Windows DPAPI protection and no plain token.
+  $Token = [string]$config.token
+  if (-not $SimulateFile -and -not $DryRun) {
+    try { Save-TrackerConfig $Server $Token } catch {}
+  }
+}
 if ($config -and ($config.collectTitles -eq $true)) { $CollectTitles = $true }
 $Server = $Server.Trim().TrimEnd('/')
 
@@ -86,9 +126,9 @@ if (-not $SimulateFile -and -not $DryRun) {
       Write-Host 'That token is too short. Nothing was saved.' -ForegroundColor Red
       exit 1
     }
-    $toSave = @{ serverUrl = $Server; token = $Token } | ConvertTo-Json
-    Set-Content -Path $ConfigPath -Value $toSave -Encoding UTF8
+    Save-TrackerConfig $Server $Token
     Write-Host "Saved your settings in $ConfigPath"
+    Write-Host 'The tracker token is protected for this Windows user with DPAPI.'
   }
 }
 

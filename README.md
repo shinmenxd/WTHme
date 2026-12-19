@@ -18,8 +18,8 @@
 
 Studying alone is easy to start and hard to keep going. Wthme puts a Pomodoro
 timer next to the people you study with. Study rooms show what each person is
-working on right now, group and private chats keep the group close, and voice
-calls make it feel like the same table. A learning log records what you
+working on right now, room chat and private messages keep the group close, and
+voice calls make it feel like the same table. A learning log records what you
 actually learned, and a public profile turns it into a clean summary you can
 share or use in a CV.
 
@@ -41,19 +41,26 @@ minute, or on any host with a persistent disk.
 
 ### Study rooms with live presence
 
-Rooms are shared study sessions. Every member sees who is in the room, which
-task each person is focusing on, and the time left on their timer. Someone who
-joins later sees the current state right away. Copy the invite link to bring a
-friend in.
+Rooms are shared study sessions. Make a public room anyone can join, or a
+private room that needs an invite link. Every member sees who is in the room,
+which task each person is focusing on, and the time left on their timer.
+Someone who joins later sees the current state right away.
+
+Each room also has member-only chat, a voice call and a shared Pomodoro timer.
+The owner or a moderator starts, pauses, resumes, finishes or resets the shared
+timer, and everyone sees the same phase. Finished shared focus rounds are
+logged for the members who were in the room.
 
 ![Room page: two members focusing with 24:56 and 24:54 left, and a voice call panel](docs/screenshots/room.png)
 
 ### Chat and voice calls
 
-- Group chat for everyone and private chat with any person.
-- Group voice calls and private voice calls over WebRTC.
+- Room chat for members and private chat with any person.
+- Room voice calls and private voice calls over WebRTC.
 - Mute, deafen, speaking indicators, reconnect handling, one tab per account,
   and server-side call authorization.
+- Block and report controls for users, messages and rooms. Admins can review
+  reports from the app.
 
 ![Chat page: group conversation with Maya, with the online person list on the left](docs/screenshots/chat.png)
 
@@ -88,6 +95,15 @@ summary, and it states how much time was auto-tracked.
 
 ![Public learning profile page: learning time, focus time, rounds, tools and topics](docs/screenshots/public-share.png)
 
+### Account, timezone and privacy
+
+- Optional recovery email with verification and password reset.
+- Change password, see active sessions and sign out other devices.
+- Download your account data as JSON or delete your account.
+- Your timezone is stored per user, so study days and streaks follow your day,
+  not the server's day.
+- Privacy Policy and Terms pages are built into the app.
+
 ### Light and dark mode
 
 One click in the header, saved in the browser.
@@ -120,9 +136,13 @@ One click in the header, saved in the browser.
   `data/study.db` (or `DATA_DIR`). Schema and migrations run automatically at
   start-up; no separate migration or seed step is needed.
 - **Auth:** username + password (scrypt) with an httpOnly session cookie, plus
-  optional Google/GitHub OAuth. Session tokens are stored hashed.
-- **Realtime:** WebSocket presence, lobby, rooms, group/private chat, WebRTC
-  signalling, and voice call state. STUN/TURN settings come from `/api/voice/config`.
+  optional Google/GitHub OAuth. Session tokens are stored hashed. Email
+  verification and password-reset tokens are hashed and expire.
+- **Realtime:** WebSocket presence, lobby, rooms, room/private chat, shared
+  room timer, WebRTC signalling, and voice call state. STUN/TURN settings come
+  from `/api/voice/config`.
+- **Desktop:** Electron shell in `desktop/` starts the same server locally and
+  stores data in the operating system's app-data folder.
 - **Voice:** peer-to-peer WebRTC mesh. STUN defaults are public Google servers.
   A TURN server (coturn or a hosted service) is recommended for production.
 
@@ -146,6 +166,29 @@ docker build -t wthme .
 docker run -e COOKIE_SECURE=0 -p 8787:8787 -v wthme-data:/data wthme
 ```
 
+## Desktop app
+
+Wthme can also run as a downloadable desktop app for Windows, macOS and Linux.
+The desktop app starts Wthme on your own computer, stores its database in your
+user app-data folder, and opens it in its own window. That is the easiest way
+to run the whole program without installing Node.js.
+
+For friends in different places to join the same rooms, deploy one shared
+Wthme server and open that address in the browser or desktop app. A desktop
+app running only on your laptop cannot be reached by other people unless you
+also deploy or expose that server.
+
+Build locally:
+
+```bash
+npm install
+npm run desktop:dist
+```
+
+Release builds for all three systems are made by the GitHub Actions desktop
+workflow. Unsigned builds may show a Windows SmartScreen or macOS Gatekeeper
+warning until code-signing certificates are added.
+
 ## Environment variables
 
 Copy `.env.example` to `.env` and edit it. All variables are documented there.
@@ -163,6 +206,13 @@ Summary:
 | `STUN_URLS` | Comma-separated STUN servers |
 | `TURN_URL`, `TURN_SECRET`, `TURN_TTL_SECONDS` | TURN relay with short-lived HMAC credentials |
 | `TURN_USERNAME`, `TURN_CREDENTIAL` | Or fixed TURN credentials |
+| `MAIL_PROVIDER`, `MAIL_FROM` | `resend` or `smtp` for verification/reset mail |
+| `RESEND_API_KEY` | Resend API key when using Resend |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP mail settings |
+| `ADMIN_USERNAMES` | Existing usernames to promote to admin |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Optional first-admin bootstrap |
+| `SENTRY_DSN`, `SENTRY_ENVIRONMENT` | Optional error reporting |
+| `BACKUP_S3_URI`, `BACKUP_KEEP` | Optional offsite backup upload and retention |
 | `VITE_SERVER_URL` | Dev proxy target for `npm run dev` |
 
 Never commit a real `.env`.
@@ -175,46 +225,55 @@ disk**, not a serverless/static host.
 1. **Build the image** (or let the host build from `Dockerfile`).
 2. **Set variables:** `NODE_ENV=production`, `HOST=0.0.0.0`, `DATA_DIR=/data`
    (mount a persistent disk there), `TRUST_PROXY=1`, `COOKIE_SECURE=1`,
-   `APP_URL=https://<your-domain>`. Optionally `ALLOWED_ORIGINS`, OAuth keys,
-   and TURN settings.
+   `APP_URL=https://<your-domain>`. Configure mail, TURN and an admin username
+   before inviting users. Optionally add `ALLOWED_ORIGINS`, OAuth keys and
+   Sentry.
 3. **HTTPS:** terminate TLS at the host or reverse proxy. Session cookies are
    `Secure` in production, and the browser will open `wss://` automatically.
 4. **OAuth callbacks:** add `<APP_URL>/api/auth/google/callback` and/or
    `<APP_URL>/api/auth/github/callback` in the provider consoles.
-5. **Health check:** `GET /api/health` returns `200 {"ok":true,...}`.
+5. **Health check:** `GET /api/health` is the simple liveness check.
+   `GET /api/ready` checks the database, writable storage, mail and TURN
+   configuration without exposing secrets.
 6. **Trackers:** users set the Wthme address in the PC tracker (`serverUrl` in
    `pc-tracker/config.json`) or in the extension popup to `https://<your-domain>`.
 
 `render.yaml` is a ready Render blueprint (Docker web service + 1 GB disk at
 `/data`). Any host that runs Docker or Node with a persistent volume works
-(Fly.io, Railway, a VPS, etc.).
+(Fly.io, Railway, a VPS, etc.). See `docs/DEPLOYMENT.md` for staging, smoke
+tests, backups and rollback.
 
 ### Database migrations, backups, rollback
 
 - **Migrations:** automatic at start-up (`CREATE TABLE IF NOT EXISTS` plus
   `ALTER TABLE` column adds and triggers in `server/db.js`). Back up before
   deploying a new version.
-- **Backup:** `npm run backup` (or `node scripts/backup-db.mjs [folder]`) writes
-  a consistent copy with `VACUUM INTO` to `$DATA_DIR/backups/study-<time>.db`.
-  In Docker: `docker exec <container> node scripts/backup-db.mjs /data/backups`.
-- **Rollback:** stop the app, restore the previous `study.db` file (remove
-  `study.db-wal` / `study.db-shm` next to it), and start the previous image.
+- **Backup:** `npm run backup` writes a consistent copy with `VACUUM INTO`,
+  checks it with SQLite `integrity_check`, keeps the newest `BACKUP_KEEP`
+  copies, and can upload offsite when `BACKUP_S3_URI` is set.
+- **Restore:** stop the app, run
+  `node scripts/restore-db.mjs /path/to/study-backup.db`, then start the app
+  and check `/api/ready`.
+- **Rollback:** stop the app, restore the pre-release backup, and start the
+  previous image.
 - **Seed:** no seed data is needed. Sign up in the browser to create the first user.
 
 ## Trackers
 
 ### PC tracker (Windows)
 
-See `pc-tracker/README.md`. Start with `pc-tracker/start-tracker.cmd`.
-Package for other PCs by copying the `pc-tracker` folder (or zipping it). The
-script needs only Windows PowerShell 5.1, which ships with Windows 10/11.
+See `pc-tracker/README.md`. Start with `pc-tracker/start-tracker-gui.cmd` for
+the setup window or `pc-tracker/start-tracker.cmd` for the console version.
+The token is protected with Windows DPAPI. Package a clean zip with
+`npm run package:tracker`, or build the Inno Setup installer from
+`pc-tracker/installer.iss`.
 
 ### Browser extension (Chrome / Edge)
 
 See `tracker-extension/README.md`. Load the `tracker-extension` folder unpacked
-via `chrome://extensions` or `edge://extensions` with Developer mode on. To
-distribute, zip the folder — or publish it to the Chrome Web Store / Edge Add-ons
-(a developer account is required).
+via `chrome://extensions` or `edge://extensions` with Developer mode on. Build
+the store zip with `npm run package:extension`; listing and privacy notes are
+in `docs/EXTENSION-STORE.md`.
 
 ### Tracker token and privacy
 
@@ -237,7 +296,7 @@ distribute, zip the folder — or publish it to the Chrome Web Store / Edge Add-
 ```bash
 npm run lint       # ESLint
 npm run check      # TypeScript type check
-npm test           # unit, DB, API, security, realtime (2+ users), tracker tests
+npm test           # unit, DB, API, P0, security, realtime (2+ users), tracker tests
 npm run build      # type check + production build
 npm run test:e2e   # Playwright end-to-end (run `npm run build` first)
 ```
@@ -246,7 +305,9 @@ npm run test:e2e   # Playwright end-to-end (run `npm run build` first)
 - `tests/db.test.mjs` — day boundaries, stats, leaderboard, task totals, tokens.
 - `tests/api.test.mjs` — auth, isolation, immutability, tracker ingestion,
   overlap/dedupe, token rotation/revocation, public-stats privacy, voice config.
-- `tests/realtime.test.mjs` — presence, rooms, late joiners, group/private chat,
+- `tests/p0.test.mjs` — private rooms, invites, bans, blocking, recovery,
+  sessions, export/deletion, timezone, shared timer, reports and readiness.
+- `tests/realtime.test.mjs` — presence, rooms, late joiners, room/private chat,
   call authorization, speaking relay, disconnect/reconnect, duplicate tabs.
 - `tests/tracker.test.mjs` — PC tracker in PowerShell simulation mode (skipped
   on non-Windows) and the extension with mocked Chrome APIs.
@@ -262,7 +323,8 @@ to `main` and on every pull request.
 - **Desktop/laptop:** sign up, run a 1-minute round early finish, check task
   time, theme toggle.
 - **Mobile width:** check header, timer card, tasks, rooms, chat, learning, public page.
-- **Rooms/calls (two browsers):** create/join a room, see presence and focus
+- **Rooms/calls (two browsers):** create public and private rooms, join the
+  private room by invite, send room chat, run the shared timer, see presence and focus
   status, start a room call, allow the microphone, mute/unmute, deafen/undeafen,
   check speaking indicators, deny microphone once to see the error message,
   refresh one tab mid-call and confirm it reconnects, open a second tab for the

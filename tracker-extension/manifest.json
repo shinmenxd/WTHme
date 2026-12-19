@@ -1,15 +1,35 @@
 {
   "manifest_version": 3,
   "name": "Wthme Tracker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Adds the websites you study on to your Wthme learning log.",
-  "permissions": ["tabs", "storage", "alarms", "idle"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": [
+    "tabs",
+    "storage",
+    "alarms",
+    "idle"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_title": "Wthme Tracker",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "homepage_url": "https://github.com/shinmenxd/wthme",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   }
 }

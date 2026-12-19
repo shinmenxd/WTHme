@@ -21,13 +21,17 @@ of you. It adds that time to your Wthme Learning log.
 1. Open Wthme and go to **Learning**.
 2. Turn on your public link or click **Get my tracker token**.
 3. Click **Copy token**. The token is shown once; the server keeps only a hash.
-4. Double-click `start-tracker.cmd` in this folder.
-5. Paste the token when it asks. Press Enter.
-6. Keep the window open while you study. Close it or press Ctrl+C to stop.
+4. Double-click `start-tracker-gui.cmd` for the setup window, or
+   `start-tracker.cmd` for the plain console version.
+5. Paste the Wthme address and token, save, then start tracking.
+6. Keep the tracker window open while you study. Close it or press Ctrl+C to
+   stop.
 
-The tracker saves the server address and token in `pc-tracker/config.json`
-(ignored by git). For a deployed site, enter the site address (for example
-`https://wthme.example.com`) when asked, or set `"serverUrl"` in `config.json`.
+The tracker saves the server address in `pc-tracker/config.json` (ignored by
+git). The token is stored as `tokenProtected`, encrypted with Windows DPAPI for
+your Windows user. Older plain-token config files are rewritten in protected
+form the next time the tracker starts. For a deployed site, enter the site
+address (for example `https://wthme.example.com`) in the setup window.
 
 ## Pause and private apps
 
@@ -79,9 +83,21 @@ delete the entry and add it again to fix a time.
 
 ## Package for other Windows PCs
 
-Copy or zip this `pc-tracker` folder. `start-tracker.cmd` runs `tracker.ps1`
-via PowerShell. No installer is needed (Windows PowerShell 5.1 is built into
-Windows 10/11).
+From the repository root:
+
+```bash
+npm run package:tracker
+```
+
+That writes a clean zip to `release/` without local config, queues or pause
+files. `start-tracker-gui.cmd` opens the setup window;
+`start-tracker.cmd` runs the console tracker. Windows PowerShell 5.1 is built
+into Windows 10/11.
+
+`installer.iss` is an Inno Setup script for a normal Windows installer. Build
+it with Inno Setup 6. The installer is unsigned unless the maintainer signs it
+with a code-signing certificate, so Windows may show a SmartScreen warning for
+unsigned builds.
 
 ## Test without Windows APIs
 

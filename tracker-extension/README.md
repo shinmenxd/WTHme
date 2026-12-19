@@ -47,9 +47,17 @@ or passwords.
 
 ## Package for other Chrome/Edge users
 
-Zip the `tracker-extension` folder. For public distribution, publish it to the
-Chrome Web Store and/or Microsoft Edge Add-ons (each needs a developer account).
-Update `"version"` in `manifest.json` for each release.
+From the repository root:
+
+```bash
+npm run package:extension
+```
+
+That writes the store-ready zip to `release/`. For public distribution,
+publish it to the Chrome Web Store and/or Microsoft Edge Add-ons (each needs a
+developer account). Listing text, permission reasons and privacy answers are
+in `docs/EXTENSION-STORE.md`. Update `"version"` in `manifest.json` for each
+release.
 
 ## Automated tests
 

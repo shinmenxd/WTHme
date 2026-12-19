@@ -1,0 +1,17 @@
+# Changelog
+
+## 1.1.0 — 2026-12-19
+
+- Private and public study rooms with membership, roles and invite links.
+- Room chat, shared room Pomodoro timer and room voice calls.
+- Email verification, password recovery, session management, data export and
+  account deletion.
+- Per-user timezone, blocking, reporting and admin report review.
+- Privacy and Terms pages.
+- Desktop app for Windows, macOS and Linux.
+- Safer tracker packaging, extension icons and deployment/backup docs.
+
+## 1.0.0
+
+- Focus timer, tasks, study rooms, chat, voice calls, Compare board, learning
+  log, public stats, Windows PC tracker and browser extension.
