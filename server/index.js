@@ -2718,7 +2718,15 @@ const distDir = path.join(__dirname, '..', 'dist');
 const indexFile = path.join(distDir, 'index.html');
 
 if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
+  const indexHtml = fs.existsSync(indexFile) ? fs.readFileSync(indexFile, 'utf8') : '';
+  app.use(express.static(distDir, {
+    etag: true,
+    maxAge: '1y',
+    immutable: true,
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
+    },
+  }));
   app.get('*splat', (req, res, next) => {
     if (
       req.method === 'GET' &&
@@ -2727,7 +2735,7 @@ if (fs.existsSync(distDir)) {
       fs.existsSync(indexFile)
     ) {
       res.set('Cache-Control', 'no-cache');
-      return res.type('html').send(fs.readFileSync(indexFile, 'utf8'));
+      return res.type('html').send(indexHtml);
     }
     return next();
   });

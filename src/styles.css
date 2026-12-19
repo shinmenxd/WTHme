@@ -5604,8 +5604,7 @@ ol {
 /* ==========================================================================
    Soft Sage theme
    Clean light surfaces, deep green accent, soft mint glows.
-   Based on mockups/01-focus-soft-sage.html.
-   ========================================================================== */
+    ========================================================================== */
 
 :root {
   --bg: #f1f5ee;
@@ -7315,8 +7314,8 @@ h3,
 .toast {
   border-color: var(--glass-line);
   box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.38);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
 
 .card,
@@ -7511,4 +7510,27 @@ textarea:focus,
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+
+/* Keep the glass look light on low-end laptops: small repeated rows do not
+   need their own backdrop blur. */
+.stat-tile,
+.room-mini,
+.task-row,
+.learn-entry,
+.chat-person,
+.member-row,
+.session-row,
+.invite-row,
+.text-input,
+select,
+textarea,
+.chat-input {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body::before {
+  opacity: 0.015;
 }

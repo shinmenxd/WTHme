@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { LoaderCircle } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -7,14 +8,17 @@ import { Brand } from './components/Logo';
 import { AppShell } from './components/AppShell';
 import { AuthPage } from './pages/AuthPage';
 import { FocusPage } from './pages/FocusPage';
-import { RoomsPage } from './pages/RoomsPage';
-import { RoomPage } from './pages/RoomPage';
-import { ChatPage } from './pages/ChatPage';
-import { ComparePage } from './pages/ComparePage';
-import { LearningPage } from './pages/LearningPage';
-import { PublicSharePage } from './pages/PublicSharePage';
-import { PrivacyPage, TermsPage } from './pages/LegalPages';
-import { AdminPage, InvitePage, ResetPasswordPage } from './pages/AccountPages';
+const RoomsPage = lazy(() => import('./pages/RoomsPage').then((m) => ({ default: m.RoomsPage })));
+const RoomPage = lazy(() => import('./pages/RoomPage').then((m) => ({ default: m.RoomPage })));
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
+const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
+const LearningPage = lazy(() => import('./pages/LearningPage').then((m) => ({ default: m.LearningPage })));
+const PublicSharePage = lazy(() => import('./pages/PublicSharePage').then((m) => ({ default: m.PublicSharePage })));
+const PrivacyPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.TermsPage })));
+const AdminPage = lazy(() => import('./pages/AccountPages').then((m) => ({ default: m.AdminPage })));
+const InvitePage = lazy(() => import('./pages/AccountPages').then((m) => ({ default: m.InvitePage })));
+const ResetPasswordPage = lazy(() => import('./pages/AccountPages').then((m) => ({ default: m.ResetPasswordPage })));
 
 function AuthGate() {
   const { user, loading } = useAuth();
@@ -36,6 +40,7 @@ function AuthGate() {
   return (
     <SocketProvider>
       <PomodoroProvider>
+        <Suspense fallback={<div className="screen-loading"><p>Opening Wthme…</p></div>}>
         <Routes>
           <Route element={<AppShell />}>
             <Route path="/" element={<FocusPage />} />
@@ -49,6 +54,7 @@ function AuthGate() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
+        </Suspense>
       </PomodoroProvider>
     </SocketProvider>
   );
@@ -58,6 +64,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<div className="screen-loading"><p>Opening Wthme…</p></div>}>
         <Routes>
           <Route path="/share/:token" element={<PublicSharePage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
@@ -65,6 +72,7 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="*" element={<AuthGate />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

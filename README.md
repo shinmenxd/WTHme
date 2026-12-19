@@ -20,7 +20,7 @@ and keep a record of what you actually learned.
 
 </div>
 
-![Wthme focus page with a running timer, today's progress and study rooms](docs/screenshots/focus-light.png)
+![Wthme focus page with a running timer, today's progress and study rooms](docs/images/focus-light.webp)
 
 ## Why I built this
 
@@ -85,7 +85,7 @@ or connects the desktop app to it from **Server settings**. See
 - Member roles, invite links with expiry and use limits, remove/ban controls,
   and ownership transfer.
 
-![A Wthme study room with voice call controls and member focus status](docs/screenshots/room.png)
+![A Wthme study room with voice call controls and member focus status](docs/images/room.webp)
 
 ### Chat and voice calls
 
@@ -105,7 +105,7 @@ or connects the desktop app to it from **Server settings**. See
   topic, or delete the entry, but the minutes and day stay as recorded. This
   is enforced in the interface, the API and the database itself.
 
-![Learning log with charts, auto-tracked entries and recent activity](docs/screenshots/learning-full.png)
+![Learning log with charts, auto-tracked entries and recent activity](docs/images/learning-full.webp)
 
 ### Automatic time tracking
 
@@ -135,7 +135,7 @@ all at once.
 - Public stats show numbers only — never chats, tasks, email or tokens.
 - Light and dark mode, saved in the browser.
 
-![Wthme in dark mode](docs/screenshots/focus-dark.png)
+![Wthme in dark mode](docs/images/focus-dark.webp)
 
 ## Run it yourself
 

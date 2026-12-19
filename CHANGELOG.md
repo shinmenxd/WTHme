@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.3 — 2026-12-19
+
+- Trim unused mockups and screenshots, compress the README images, lazy-load
+  secondary pages, drop an unused font, cache built assets properly and
+  lighten the glass blur so the app stays easy on low-end laptops.
+
 ## 1.1.2 — 2026-12-19
 
 - Refresh the interface with translucent glass surfaces, softer controls
