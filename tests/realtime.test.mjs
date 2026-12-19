@@ -23,6 +23,9 @@ before(async () => {
   bobId = (await bob.register('bob', 'Bob')).id;
   carolId = (await carol.register('carol', 'Carol')).id;
   roomId = (await alice.post('/api/rooms', { name: 'Calculus Club' })).data.room.id;
+  // Make Bob and Carol members so they share the room for presence/chat tests.
+  await bob.post(`/api/rooms/${roomId}/join`, {});
+  await carol.post(`/api/rooms/${roomId}/join`, {});
 
   wsA = wsConnect(srv.base, alice.cookie);
   wsB = wsConnect(srv.base, bob.cookie);
@@ -118,13 +121,17 @@ test('rooms: join, late joining member, status changes and leave', async () => {
   assert.ok(err);
 });
 
-test('group chat and private chat are delivered to the right people only', async () => {
-  wsA.send({ type: 'chat.send', toUserId: null, body: 'Hello everyone in the group' });
-  const groupB = await wsB.waitFor((msg) => msg.type === 'chat.message' && msg.message.body === 'Hello everyone in the group');
-  assert.equal(groupB.message.senderId, aliceId);
-  assert.equal(groupB.message.recipientId, null);
-  await wsA.waitFor((msg) => msg.type === 'chat.message' && msg.message.body === 'Hello everyone in the group');
-  await wsC.waitFor((msg) => msg.type === 'chat.message' && msg.message.body === 'Hello everyone in the group');
+test('room chat and private chat are delivered to the right people only', async () => {
+  // Re-join Bob to the room for chat delivery.
+  wsB.send({ type: 'room.join', roomId });
+  await wsB.waitFor((msg) => msg.type === 'room.state' && msg.room.id === roomId);
+
+  wsA.send({ type: 'chat.send', roomId, body: 'Hello everyone in the room' });
+  const roomB = await wsB.waitFor((msg) => msg.type === 'chat.message' && msg.message.body === 'Hello everyone in the room');
+  assert.equal(roomB.message.senderId, aliceId);
+  assert.equal(roomB.message.roomId, roomId);
+  await wsA.waitFor((msg) => msg.type === 'chat.message' && msg.message.body === 'Hello everyone in the room');
+  await wsC.waitFor((msg) => msg.type === 'chat.message' && msg.message.body === 'Hello everyone in the room');
 
   wsC.clear();
   wsB.clear();
@@ -145,17 +152,17 @@ test('group chat and private chat are delivered to the right people only', async
   assert.ok(bobHistory.data.messages.some((m) => m.body === 'Private note for Bob only'));
   const carolHistory = await carol.get(`/api/chat/messages?with=${bobId}`);
   assert.ok(!carolHistory.data.messages.some((m) => m.body === 'Private note for Bob only'));
-  const groupHistory = await carol.get('/api/chat/messages?with=group');
-  assert.ok(groupHistory.data.messages.some((m) => m.body === 'Hello everyone in the group'));
+  const roomHistory = await carol.get(`/api/rooms/${roomId}/messages`);
+  assert.ok(roomHistory.data.messages.some((m) => m.body === 'Hello everyone in the room'));
 
   // An empty message is rejected and not broadcast.
   wsA.clear();
-  wsA.send({ type: 'chat.send', toUserId: null, body: '   ' });
+  wsA.send({ type: 'chat.send', roomId, body: '   ' });
   await wsA.waitFor((msg) => msg.type === 'error' && /message/i.test(msg.message));
 });
 
 test('voice: server checks membership, rings the right person and relays speaking', async () => {
-  // Room call requires actually being in the room.
+  // Room call requires actually being in the room (WS-joined).
   wsC.clear();
   wsC.send({ type: 'voice.join', scope: 'room', roomId });
   await wsC.waitFor((msg) => msg.type === 'error' && /join the room/i.test(msg.message));
@@ -163,14 +170,19 @@ test('voice: server checks membership, rings the right person and relays speakin
   // A DM call to someone offline is refused.
   wsA.clear();
   wsA.send({ type: 'voice.join', scope: 'dm', toUserId: 999999 });
-  await wsA.waitFor((msg) => msg.type === 'error' && /offline/i.test(msg.message));
+  await wsA.waitFor((msg) => msg.type === 'error' && /offline|account/i.test(msg.message));
 
-  // Group call: Alice and Bob join, speaking and signalling relay between them.
+  // Room call: Alice and Bob join, speaking and signalling relay between them.
   wsA.clear();
   wsB.clear();
-  wsA.send({ type: 'voice.join', scope: 'group' });
+  wsA.send({ type: 'room.join', roomId });
+  wsB.send({ type: 'room.join', roomId });
+  await wsA.waitFor((msg) => msg.type === 'room.state' && msg.room.id === roomId);
+  await wsB.waitFor((msg) => msg.type === 'room.state' && msg.room.id === roomId);
+
+  wsA.send({ type: 'voice.join', scope: 'room', roomId });
   await wsA.waitFor((msg) => msg.type === 'voice.joined');
-  wsB.send({ type: 'voice.join', scope: 'group' });
+  wsB.send({ type: 'voice.join', scope: 'room', roomId });
   const joinedB = await wsB.waitFor((msg) => msg.type === 'voice.joined');
   assert.ok(joinedB.peers.some((peer) => peer.userId === aliceId));
   await wsA.waitFor((msg) => msg.type === 'voice.peer-joined' && msg.peer.userId === bobId);
@@ -194,6 +206,8 @@ test('voice: server checks membership, rings the right person and relays speakin
   assert.ok(!wsC.inbox.some((msg) => msg.type === 'rtc.offer'), 'signals must not leak outside the call');
 
   // Private call: Carol is online and gets the ring; she declines.
+  wsA.send({ type: 'voice.leave' });
+  wsB.send({ type: 'voice.leave' });
   wsA.clear();
   wsC.clear();
   wsA.send({ type: 'voice.join', scope: 'dm', toUserId: carolId });
@@ -204,7 +218,6 @@ test('voice: server checks membership, rings the right person and relays speakin
   const declined = await wsA.waitFor((msg) => msg.type === 'call.declined' && msg.byUserId === carolId);
   assert.ok(declined);
   wsA.send({ type: 'voice.leave' });
-  wsB.send({ type: 'voice.leave' });
 });
 
 test('disconnect and reconnect update presence; a second tab replaces the first', async () => {

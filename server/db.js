@@ -10,7 +10,7 @@ import {
   isValidTimeZone,
   shiftDayKey,
   weekStartKeyOfDay,
-} from './time.mjs';
+} from './time.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR
@@ -1812,7 +1812,7 @@ function messageOut(row) {
 }
 
 export function createMessage(senderId, recipientIdOrOptions, bodyArg) {
-  let recipientId = null;
+  let recipientId;
   let roomId = null;
   let body = bodyArg;
   if (recipientIdOrOptions && typeof recipientIdOrOptions === 'object') {

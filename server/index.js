@@ -6,9 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import * as store from './db.js';
-import { DEFAULT_TIMEZONE, normalizeTimeZone } from './time.mjs';
-import { createLogger } from './logger.mjs';
-import { createMailer } from './mail.mjs';
+import { DEFAULT_TIMEZONE, normalizeTimeZone } from './time.js';
+import { createLogger } from './logger.js';
+import { createMailer } from './mail.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..');
@@ -1088,7 +1088,7 @@ app.post('/api/reports', requireAuth, (req, res) => {
   }
   const details = cleanText(req.body?.details, 500);
   const rawId = req.body?.targetId;
-  let targetId = '';
+  let targetId;
 
   if (targetType === 'user') {
     const id = Number(rawId);
@@ -1896,6 +1896,59 @@ app.get('/api/public/share/:token', (req, res, next) => {
   return res.json(data);
 });
 
+/* ------------------------- health and readiness ---------------------- */
+
+app.get('/api/health', (req, res) => {
+  let dbOk = true;
+  try {
+    store.db.prepare('SELECT 1 AS ok').get();
+  } catch {
+    dbOk = false;
+  }
+  res.status(dbOk ? 200 : 503).json({
+    ok: dbOk,
+    service: 'wthme',
+    time: new Date().toISOString(),
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
+app.get('/api/ready', (req, res) => {
+  let dbOk = true;
+  try {
+    store.db.prepare('SELECT 1 AS ok').get();
+  } catch {
+    dbOk = false;
+  }
+  let storageOk = true;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+  } catch {
+    storageOk = false;
+  }
+  const ok = dbOk && storageOk;
+  const voice = resolveVoiceConfig();
+  res.status(ok ? 200 : 503).json({
+    ok,
+    service: 'wthme',
+    time: new Date().toISOString(),
+    checks: {
+      database: dbOk ? 'ok' : 'failed',
+      storage: storageOk ? 'ok' : 'failed',
+      mail: mailer.mode,
+      turnConfigured: voice.turnConfigured,
+    },
+  });
+});
+
+// Dev-only mail outbox for local testing and automated tests. Never in production.
+app.get('/api/dev/mail', (req, res) => {
+  if (!mailer.isDev) return res.status(404).json({ error: 'Not found.' });
+  return res.json({ messages: mailer.getDevOutbox() });
+});
+
+
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found.' });
 });
@@ -2222,7 +2275,7 @@ function handleRoomTimer(client, msg) {
       const merged = { ...timer, ...fields };
       fields.durationSeconds = phaseDuration(merged, merged.phase);
       if (timer.status === 'idle') fields.elapsedMs = 0;
-      timer = store.updateRoomTimer(roomId, fields);
+      store.updateRoomTimer(roomId, fields);
     }
     broadcastRoomState(roomId);
     broadcastLobby();
@@ -2694,58 +2747,6 @@ app.use((err, req, res, next) => {
     return res.status(status).json({ error: message });
   }
   return res.status(status).type('text').send('Something went wrong.');
-});
-
-/* ------------------------- health and readiness ---------------------- */
-
-app.get('/api/health', (req, res) => {
-  let dbOk = true;
-  try {
-    store.db.prepare('SELECT 1 AS ok').get();
-  } catch {
-    dbOk = false;
-  }
-  res.status(dbOk ? 200 : 503).json({
-    ok: dbOk,
-    service: 'wthme',
-    time: new Date().toISOString(),
-    uptimeSeconds: Math.round(process.uptime()),
-  });
-});
-
-app.get('/api/ready', (req, res) => {
-  let dbOk = true;
-  try {
-    store.db.prepare('SELECT 1 AS ok').get();
-  } catch {
-    dbOk = false;
-  }
-  let storageOk = true;
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.accessSync(DATA_DIR, fs.constants.W_OK);
-  } catch {
-    storageOk = false;
-  }
-  const ok = dbOk && storageOk;
-  const voice = resolveVoiceConfig();
-  res.status(ok ? 200 : 503).json({
-    ok,
-    service: 'wthme',
-    time: new Date().toISOString(),
-    checks: {
-      database: dbOk ? 'ok' : 'failed',
-      storage: storageOk ? 'ok' : 'failed',
-      mail: mailer.mode,
-      turnConfigured: voice.turnConfigured,
-    },
-  });
-});
-
-// Dev-only mail outbox for local testing and automated tests. Never in production.
-app.get('/api/dev/mail', (req, res) => {
-  if (!mailer.isDev) return res.status(404).json({ error: 'Not found.' });
-  return res.json({ messages: mailer.getDevOutbox() });
 });
 
 /* ------------------------------ bootstrap ---------------------------- */
