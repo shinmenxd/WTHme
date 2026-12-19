@@ -7581,3 +7581,7 @@ body::before, body::after { animation: none !important; }
   color: #eef3ff;
   font-size: .86rem;
 }
+
+.screen-quality-select { width: auto; min-height: 38px; padding: 7px 34px 7px 12px; border-radius: 999px; font-size: .86rem; }
+.call-bar-quality .screen-quality-select { min-height: 34px; max-width: 190px; }
+@media (max-width: 720px) { .call-bar-quality { display: none; } }

@@ -95,8 +95,8 @@ or connects the desktop app to it from **Server settings**. See
 
 - Member-only room chat and private messages.
 - Room and private voice calls over WebRTC, with mute, deafen, speaking
-  indicators and screen sharing capped at 720p, 15 FPS and about 0.9 Mbps
-  so games and study apps keep their frame rate.
+  indicators and screen sharing from light 480p/15 FPS up to 1080p/60 FPS.
+  The default is 720p/15 FPS so games and study apps keep their frame rate.
   indicators.
 - Block and report controls for users, messages and rooms. Admins review
   reports inside the app.

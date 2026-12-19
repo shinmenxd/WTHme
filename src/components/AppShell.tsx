@@ -31,6 +31,7 @@ import { useStudy } from '../context/PomodoroContext';
 import { Brand } from './Logo';
 import { Avatar } from './Avatar';
 import { ProfileDialog } from './ProfileDialog';
+import { ScreenQualitySelect } from './ScreenShare';
 
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-link${isActive ? ' is-active' : ''}`;
 
@@ -50,6 +51,8 @@ export function AppShell() {
     toggleMute,
     toggleDeafen,
     sharingScreen,
+    screenQuality,
+    setScreenQuality,
     toggleScreenShare,
     stopVoice,
   } = useSocket();
@@ -223,6 +226,7 @@ export function AppShell() {
             )}
             {deafened ? 'Undeafen' : 'Deafen'}
           </button>
+          <ScreenQualitySelect value={screenQuality} onChange={setScreenQuality} className="call-bar-quality" />
           <button type="button" className="btn btn-small call-bar-btn" onClick={() => void toggleScreenShare()}>
             {sharingScreen ? <MonitorX size={15} aria-hidden="true" /> : <MonitorUp size={15} aria-hidden="true" />}
             {sharingScreen ? 'Stop share' : 'Share'}

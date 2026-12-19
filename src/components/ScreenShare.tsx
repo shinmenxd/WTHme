@@ -1,5 +1,7 @@
 import { MonitorUp } from 'lucide-react';
 import type { PeerInfo } from '../types';
+import { SCREEN_QUALITIES } from '../context/SocketContext';
+import type { ScreenQualityId } from '../context/SocketContext';
 
 export function ScreenShareViews({
   localStream,
@@ -22,7 +24,7 @@ export function ScreenShareViews({
               if (element && element.srcObject !== localStream) element.srcObject = localStream;
             }}
           />
-          <figcaption><MonitorUp size={14} /> You are sharing · 720p · 15 FPS</figcaption>
+          <figcaption><MonitorUp size={14} /> You are sharing</figcaption>
         </figure>
       )}
       {remote.map((peer) => (
@@ -39,5 +41,32 @@ export function ScreenShareViews({
         </figure>
       ))}
     </div>
+  );
+}
+
+
+export function ScreenQualitySelect({
+  value,
+  onChange,
+  className = '',
+}: {
+  value: ScreenQualityId;
+  onChange: (quality: ScreenQualityId) => Promise<void>;
+  className?: string;
+}) {
+  return (
+    <label className={`screen-quality ${className}`}>
+      <span className="sr-only">Screen share quality</span>
+      <select
+        className="text-input screen-quality-select"
+        value={value}
+        onChange={(event) => void onChange(event.target.value as ScreenQualityId)}
+        title="Higher quality uses more CPU, GPU and internet"
+      >
+        {Object.entries(SCREEN_QUALITIES).map(([id, quality]) => (
+          <option key={id} value={id}>{quality.label}</option>
+        ))}
+      </select>
+    </label>
   );
 }

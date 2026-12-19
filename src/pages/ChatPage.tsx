@@ -6,7 +6,7 @@ import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
-import { ScreenShareViews } from '../components/ScreenShare';
+import { ScreenQualitySelect, ScreenShareViews } from '../components/ScreenShare';
 import { formatChatTime } from '../lib/format';
 import type { BlockedUser, ChatMessage, ReportReason } from '../types';
 
@@ -206,6 +206,7 @@ export function ChatPage() {
                     <span className="call-live"><span className="live-dot" />{dmPeer?.state === 'connected' ? `In call with ${activeTarget.displayName}` : `Calling ${activeTarget.displayName}…`}{socket.speaking && <span className="speaking-pill">Speaking</span>}</span>
                     <button type="button" className="btn btn-soft btn-small" onClick={socket.toggleMute}>{socket.muted || socket.deafened ? <MicOff size={16} /> : <Mic size={16} />}{socket.muted || socket.deafened ? 'Unmute' : 'Mute'}</button>
                     <button type="button" className="btn btn-soft btn-small" onClick={socket.toggleDeafen}>{socket.deafened ? <Volume2 size={16} /> : <VolumeX size={16} />}{socket.deafened ? 'Undeafen' : 'Deafen'}</button>
+                    <ScreenQualitySelect value={socket.screenQuality} onChange={socket.setScreenQuality} />
                     <button type="button" className="btn btn-soft btn-small" onClick={() => void socket.toggleScreenShare()}>{socket.sharingScreen ? <MonitorX size={16} /> : <MonitorUp size={16} />}{socket.sharingScreen ? 'Stop sharing' : 'Share screen'}</button>
                     <button type="button" className="btn btn-leave-light btn-small" onClick={socket.stopVoice}><PhoneOff size={16} />Leave</button>
                   </>

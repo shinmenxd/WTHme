@@ -39,6 +39,8 @@ type SocketContextValue = {
   voiceBusy: boolean;
   voiceError: string | null;
   sharingScreen: boolean;
+  screenQuality: ScreenQualityId;
+  setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
   localScreenStream: MediaStream | null;
   peers: PeerInfo[];
   joinRoom: (roomId: number) => void;
@@ -63,6 +65,19 @@ const SocketContext = createContext<SocketContextValue | null>(null);
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
+
+export type ScreenQualityId = '480p15' | '720p15' | '720p30' | '1080p30' | '1080p60';
+
+export const SCREEN_QUALITIES: Record<
+  ScreenQualityId,
+  { label: string; width: number; height: number; fps: number; bitrate: number }
+> = {
+  '480p15': { label: '480p · 15 FPS · Light', width: 854, height: 480, fps: 15, bitrate: 500_000 },
+  '720p15': { label: '720p · 15 FPS · Balanced', width: 1280, height: 720, fps: 15, bitrate: 900_000 },
+  '720p30': { label: '720p · 30 FPS · Smooth', width: 1280, height: 720, fps: 30, bitrate: 1_800_000 },
+  '1080p30': { label: '1080p · 30 FPS · Sharp', width: 1920, height: 1080, fps: 30, bitrate: 3_500_000 },
+  '1080p60': { label: '1080p · 60 FPS · Ultra', width: 1920, height: 1080, fps: 60, bitrate: 6_000_000 },
+};
 
 type PeerIdentity = { userId: number; displayName: string; username?: string; avatar?: string | null };
 
@@ -96,6 +111,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [sharingScreen, setSharingScreen] = useState(false);
+  const [screenQuality, setScreenQualityState] = useState<ScreenQualityId>(() => {
+    try {
+      const saved = window.localStorage.getItem('wthme-screen-quality');
+      return saved && saved in SCREEN_QUALITIES ? (saved as ScreenQualityId) : '720p15';
+    } catch {
+      return '720p15';
+    }
+  });
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [peers, setPeers] = useState<PeerInfo[]>([]);
 
@@ -117,10 +140,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const ringTimerRef = useRef<number | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenQualityRef = useRef<ScreenQualityId>('720p15');
   const peerIdentitiesRef = useRef<Map<number, PeerIdentity>>(new Map());
   const peerConnsRef = useRef<Map<number, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const chatListenersRef = useRef<Set<(message: ChatMessage) => void>>(new Set());
+
+  useEffect(() => { screenQualityRef.current = screenQuality; }, [screenQuality]);
 
   const updateIncoming = useCallback((call: IncomingCall | null) => {
     incomingCallRef.current = call;
@@ -262,8 +288,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       params.degradationPreference = 'maintain-framerate';
       params.encodings = (params.encodings?.length ? params.encodings : [{}]).map((encoding) => ({
         ...encoding,
-        maxBitrate: 900_000,
-        maxFramerate: 15,
+        maxBitrate: SCREEN_QUALITIES[screenQualityRef.current].bitrate,
+        maxFramerate: SCREEN_QUALITIES[screenQualityRef.current].fps,
         scaleResolutionDownBy: Math.max(1, encoding.scaleResolutionDownBy ?? 1),
       }));
       await sender.setParameters(params);
@@ -384,6 +410,28 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     tracks.forEach((track) => track.stop());
   }, [makeOffer]);
 
+  const setScreenQuality = useCallback(async (qualityId: ScreenQualityId) => {
+    screenQualityRef.current = qualityId;
+    setScreenQualityState(qualityId);
+    try { window.localStorage.setItem('wthme-screen-quality', qualityId); } catch { /* private mode */ }
+    const quality = SCREEN_QUALITIES[qualityId];
+    const track = screenStreamRef.current?.getVideoTracks()[0];
+    if (track) {
+      try {
+        await track.applyConstraints({
+          width: { ideal: quality.width, max: quality.width },
+          height: { ideal: quality.height, max: quality.height },
+          frameRate: { ideal: quality.fps, max: quality.fps },
+        });
+      } catch { /* Some capture sources only change quality on restart. */ }
+      for (const pc of peerConnsRef.current.values()) {
+        for (const sender of pc.getSenders()) {
+          if (sender.track === track) await tuneScreenSender(sender);
+        }
+      }
+    }
+  }, [tuneScreenSender]);
+
   const toggleScreenShare = useCallback(async () => {
     if (screenStreamRef.current) {
       await stopScreenShare(true);
@@ -398,11 +446,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
+      const quality = SCREEN_QUALITIES[screenQualityRef.current];
       const screen = await navigator.mediaDevices.getDisplayMedia({
         video: {
-          width: { ideal: 1280, max: 1280 },
-          height: { ideal: 720, max: 720 },
-          frameRate: { ideal: 15, max: 15 },
+          width: { ideal: quality.width, max: quality.width },
+          height: { ideal: quality.height, max: quality.height },
+          frameRate: { ideal: quality.fps, max: quality.fps },
         },
         audio: false,
       });
@@ -973,6 +1022,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       voiceBusy,
       voiceError,
       sharingScreen,
+      screenQuality,
+      setScreenQuality,
       localScreenStream,
       peers,
       joinRoom,
@@ -1006,6 +1057,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       voiceBusy,
       voiceError,
       sharingScreen,
+      screenQuality,
+      setScreenQuality,
       localScreenStream,
       peers,
       joinRoom,

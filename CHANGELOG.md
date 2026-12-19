@@ -1,9 +1,14 @@
 # Changelog
 
+## 1.2.1 — 2026-12-19
+
+- Let each user choose screen-share quality, from 480p/15 FPS to
+  1080p/60 FPS. The choice is remembered and can change during a share.
+
 ## 1.2.0 — 2026-12-19
 
-- Add low-impact screen sharing in room and private calls, capped at
-  720p, 15 FPS and about 0.9 Mbps, plus lighter glass/GPU rendering.
+- Add low-impact screen sharing in room and private calls, with user-selectable
+  480p/15, 720p/15, 720p/30, 1080p/30 and 1080p/60 quality, plus lighter glass/GPU rendering.
 - Add desktop auto-update from GitHub releases, with a manual
   **Check for updates** menu item. Updates download in the background and
   install on restart or when the app quits.
