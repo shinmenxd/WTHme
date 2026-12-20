@@ -46,6 +46,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Take release notes from the changelog
+        run: |
+          awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2 > release-notes.md
+          cat release-notes.md
       - uses: actions/download-artifact@v4
         with:
           path: desktop-builds
@@ -53,4 +58,21 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: desktop-builds/*
-          generate_release_notes: true
+          body_path: release-notes.md
+      # Keep only the newest public release: remove older releases and
+      # their tags once the new one is published.
+      - name: Remove older releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases" --paginate \
+            --jq '.[] | select(.tag_name != "${{ github.ref_name }}") | .id' |
+          while read -r id; do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
+          done
+          git ls-remote --tags origin |
+            awk '{print $2}' | sed 's|refs/tags/||' | grep -v '\^{}$' |
+            grep -vx "${{ github.ref_name }}" |
+            while read -r tag; do
+              gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$tag" || true
+            done

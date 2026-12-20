@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.3.0 — 2026-12-20
+
+- Smoother interface throughout: the timer ring now moves every frame,
+  pages and dialogs fade in, and the app re-renders far less while a
+  timer runs, so it stays light on the CPU and GPU.
+- A count-up stopwatch on the Focus page. Type what you are doing, start
+  it, and stop to log the time against that activity or task.
+- Rooms now show what each person is running, with a live clock — for
+  example "Tracking GTA 5 · 24:31" — with the app or game logo next to
+  it. Tracked entries in the learning log and on the public page get
+  logos too, instead of plain text.
+- Starting or stopping a watch plays a short chime and pulses the timer,
+  including when someone else in the room starts or stops theirs.
+- Timers keep running in the background: close the tab and the stopwatch
+  resumes with the right elapsed time when you come back, room members
+  see you as "away" with your watch still ticking, and the desktop app
+  hides to the system tray instead of quitting.
+- Chat shows who is typing, with their photo and animated dots, in room
+  chat and private chat.
+- Permission first: auto-tracking and sharing your activity with rooms
+  stay off until you allow them. The app explains exactly what is
+  collected or shown, and the server enforces the choice — without
+  permission, tracker entries are not saved and other members only see
+  that you are online. Timer sounds can be switched off too.
+- Tidier settings, grouped into Appearance, Privacy and Account with
+  proper toggle switches.
+- You can set your own background picture; the whole app turns into
+  translucent glass over it. The picture stays on your device.
+
 ## 1.2.1 — 2026-12-19
 
 - Let each user choose screen-share quality, from 480p/15 FPS to

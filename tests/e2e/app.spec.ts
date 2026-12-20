@@ -308,10 +308,20 @@ test('learning log: add, edit metadata, immutable time, stats, public link, CV a
   await page.getByRole('button', { name: 'Add to log' }).click();
   await expect(page.locator('.learn-entries')).toContainText('CSS grid');
 
-  // Public link: create it and read the tracker token shown once.
+  // Public link: create it. It no longer makes a tracker token by itself.
   await page.getByRole('button', { name: 'Create public link' }).click();
   const shareUrl = (await page.locator('.learn-share-card .learn-link-box span').textContent())?.trim() ?? '';
   expect(shareUrl).toContain('/share/');
+
+  // Auto-tracking is permission-first: no token until Alice allows it.
+  await expect(page.locator('.consent-card')).toContainText('Allow auto-tracking?');
+  await expect(page.getByRole('button', { name: 'Get my tracker token' })).toHaveCount(0);
+  await page.locator('.consent-card').getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(page.locator('.consent-card')).toHaveCount(0);
+
+  // Now the tracker token can be made; it is shown once.
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Get my tracker token' }).click();
   const tokenBox = page.locator('.learn-token-box code');
   await expect(tokenBox).not.toHaveText(/^•+$/);
   await expect(page.locator('.learn-token-once')).toContainText('shown only once');

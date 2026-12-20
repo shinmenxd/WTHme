@@ -10,7 +10,11 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: 'http://127.0.0.1:8791',
-    channel: process.env.PW_CHANNEL || 'msedge',
+    // PW_EXECUTABLE_PATH lets machines without Edge/Playwright browsers
+    // point at any installed Chromium build instead.
+    ...(process.env.PW_EXECUTABLE_PATH
+      ? { launchOptions: { executablePath: process.env.PW_EXECUTABLE_PATH } }
+      : { channel: process.env.PW_CHANNEL || 'msedge' }),
     headless: true,
     viewport: { width: 1366, height: 900 },
     trace: 'retain-on-failure',
