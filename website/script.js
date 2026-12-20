@@ -1,9 +1,8 @@
 (function () {
-  /* One normal download per platform. Intel Mac stays as a quiet text link. */
+  /* One normal download per platform; the Mac build is universal. */
   var assetPatterns = {
     "win-setup": /-win-x64-setup\.exe$/i,
-    "mac-arm64": /-mac-arm64\.dmg$/i,
-    "mac-x64": /-mac-x64\.dmg$/i,
+    "mac-universal": /-mac-universal\.dmg$/i,
     "linux-appimage": /-linux-x86_64\.AppImage$/i
   };
 
@@ -48,13 +47,11 @@
   async function detectPlatform() {
     var ua = navigator.userAgent || "";
     var platform = "";
-    var architecture = "";
 
     if (navigator.userAgentData) {
       platform = navigator.userAgentData.platform || "";
       try {
         var details = await navigator.userAgentData.getHighEntropyValues(["architecture", "platform"]);
-        architecture = details.architecture || "";
         platform = details.platform || platform;
       } catch {
         // The normal platform value is enough for the main download choice.
@@ -66,25 +63,6 @@
       selectPlatform("windows", false);
     } else if (/macintosh|mac os|macintel|macppc/.test(value)) {
       selectPlatform("macos", false);
-      // On an Intel Mac, make the Intel build the main button and
-      // Apple Silicon the quiet text link instead.
-      if (/x86|intel/.test(architecture.toLowerCase())) {
-        var main = document.querySelector('[data-asset="mac-arm64"]');
-        var alt = document.querySelector('[data-asset="mac-x64"]');
-        if (main && alt) {
-          var mainSize = main.querySelector("[data-asset-size]");
-          var altSize = alt.querySelector("[data-asset-size]");
-          main.setAttribute("data-asset", "mac-x64");
-          main.href = alt.href;
-          main.textContent = "Download for Mac ";
-          if (altSize) main.appendChild(altSize);
-          alt.setAttribute("data-asset", "mac-arm64");
-          alt.textContent = "Apple Silicon Mac? Download here ";
-          if (mainSize) alt.appendChild(mainSize);
-          var note = document.querySelector('[data-platform-panel="macos"] .panel-note');
-          if (note) note.firstChild.textContent = "For Intel Macs. ";
-        }
-      }
     } else if (/linux|x11/.test(value) && !/android/.test(value)) {
       selectPlatform("linux", false);
     }
@@ -104,30 +82,6 @@
         document.querySelectorAll("[data-release-version]").forEach(function (item) {
           item.textContent = "Version " + version;
         });
-      }
-
-      // A universal Mac build replaces the separate chip builds with one button.
-      var universal = release.assets.find(function (item) {
-        return /-mac-universal\.dmg$/i.test(item.name || "");
-      });
-      if (universal && universal.browser_download_url) {
-        var mainBtn = document.querySelector('[data-platform-panel="macos"] .button-primary');
-        var altLink = document.querySelector('[data-platform-panel="macos"] .panel-note a');
-        if (mainBtn) {
-          mainBtn.removeAttribute("data-asset");
-          mainBtn.href = universal.browser_download_url;
-          var uSize = mainBtn.querySelector("[data-asset-size]");
-          mainBtn.textContent = "Download for Mac ";
-          if (uSize) {
-            if (universal.size) uSize.textContent = formatSize(universal.size);
-            mainBtn.appendChild(uSize);
-          }
-        }
-        if (altLink) altLink.remove();
-        var macNote = document.querySelector('[data-platform-panel="macos"] .panel-note');
-        if (macNote) {
-          macNote.innerHTML = "One app for every MacBook — Apple Silicon and Intel. First open may warn because the build is not code-signed yet — right-click Wthme, choose <strong>Open</strong>, then confirm.";
-        }
       }
 
       Object.keys(assetPatterns).forEach(function (key) {
