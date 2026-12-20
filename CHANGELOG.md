@@ -1,11 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.3.1 — 2026-12-20
 
+- One download per platform now: the Windows setup, a single universal
+  Mac app that runs on both Apple Silicon and Intel MacBooks, and the
+  Linux AppImage. The portable and deb builds are gone, so there is
+  nothing to pick between — just download and open.
 - Special Focus Mode: choose which features stay on (calls, chat,
   notifications, leaderboard, friends' activity, sounds, tracking display,
   minimal timer view) and the rest hides until you switch it off.
 - New logo across the app, desktop icon, favicon and tracker extension.
+- Fixes: closing the tab mid-watch now correctly shows you as "away" in
+  the room with your timer still ticking; voice calls and screen sharing
+  no longer leave the mic or screen running when a call is rejected,
+  blocked or kicked; timer chimes no longer burst out stacked after the
+  first click; the tray-hidden window comes back properly on macOS; app
+  logos match the right app more often; and the PC tracker and browser
+  extension now say when tracking permission is off instead of silently
+  dropping time.
 
 ## 1.3.0 — 2026-12-20
 

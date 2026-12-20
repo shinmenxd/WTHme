@@ -56,7 +56,7 @@
         var details = await navigator.userAgentData.getHighEntropyValues(["architecture", "platform"]);
         architecture = details.architecture || "";
         platform = details.platform || platform;
-      } catch (error) {
+      } catch {
         // The normal platform value is enough for the main download choice.
       }
     }
@@ -142,7 +142,7 @@
           if (size && asset.size) size.textContent = formatSize(asset.size);
         });
       });
-    } catch (error) {
+    } catch {
       // The verified download links already in the page remain available.
     }
   }
