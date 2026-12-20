@@ -58,7 +58,7 @@ to install, and you can also use **Wthme → Check for updates** at any time.
 ### Local app or shared server?
 
 The desktop app starts in **local mode**: everything runs on your computer.
-That is perfect for personal use, but friends who install the app will each
+That is fine for personal use, but friends who install the app will each
 have their own separate Wthme.
 
 To study in the same rooms, one person (or a small server) needs to host
@@ -83,6 +83,10 @@ or connects the desktop app to it from **Server settings**. See
   selected, including rounds you finish early.
 - A soft chime and a small pulse animation when a watch starts or stops —
   yours, or a room member's. Sounds can be switched off in settings.
+- **Special Focus Mode** for when even the app is a distraction: pick
+  which features stay on (calls, chat, notifications, leaderboard,
+  sounds, a minimal timer-only view) and everything else hides until
+  you switch it off. Your choices are remembered.
 - Timers keep running in the background. Close the tab and reopen it, and
   the stopwatch resumes with the right elapsed time. In a room, friends keep
   seeing your watch as "away" while you are gone. The desktop app minimises

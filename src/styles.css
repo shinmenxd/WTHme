@@ -7579,7 +7579,6 @@ textarea:focus,
   -webkit-backdrop-filter: none;
 }
 
-
 /* Keep the glass look light on low-end laptops: small repeated rows do not
    need their own backdrop blur. */
 .stat-tile,
@@ -7601,7 +7600,6 @@ textarea,
 body::before {
   opacity: 0.015;
 }
-
 
 /* Low-resource pass: keep the glass look, but spend far less GPU on it. */
 .ambient { display: none !important; }
@@ -8418,7 +8416,6 @@ html.has-custom-bg .app-footer {
     --glass-surface-strong: rgba(19, 33, 28, 0.94);
   }
 }
-
 
 /* Matcha & Dusk logo */
 .brand-mark {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Special Focus Mode: choose which features stay on (calls, chat,
+  notifications, leaderboard, friends' activity, sounds, tracking display,
+  minimal timer view) and the rest hides until you switch it off.
+- New logo across the app, desktop icon, favicon and tracker extension.
+
 ## 1.3.0 — 2026-12-20
 
 - Smoother interface throughout: the timer ring now moves every frame,
