@@ -33,6 +33,7 @@ db.exec(`
     email TEXT,
     google_id TEXT,
     github_id TEXT,
+    discord_id TEXT,
     share_token TEXT,
     tracker_token TEXT,
     tracker_token_hash TEXT,
@@ -168,6 +169,16 @@ db.exec(`
     PRIMARY KEY (blocker_id, blocked_id)
   );
 
+  CREATE TABLE IF NOT EXISTS friendships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    friend_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_id, friend_id)
+  );
+
   CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reporter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -219,6 +230,7 @@ ensureColumn('users', 'avatar', 'TEXT');
 ensureColumn('users', 'email', 'TEXT');
 ensureColumn('users', 'google_id', 'TEXT');
 ensureColumn('users', 'github_id', 'TEXT');
+ensureColumn('users', 'discord_id', 'TEXT');
 ensureColumn('users', 'share_token', 'TEXT');
 ensureColumn('users', 'tracker_token', 'TEXT');
 ensureColumn('users', 'tracker_token_hash', 'TEXT');
@@ -269,6 +281,8 @@ ensureColumn('messages', 'deleted_by', 'INTEGER REFERENCES users(id) ON DELETE S
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_github_id ON users(github_id) WHERE github_id IS NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_discord_id ON users(discord_id) WHERE discord_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_friendships_friend ON friendships(friend_id, status);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_tracker_token_hash ON users(tracker_token_hash) WHERE tracker_token_hash IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_verify ON users(email_verify_token_hash) WHERE email_verify_token_hash IS NOT NULL;
@@ -399,8 +413,14 @@ function normalizeTimeZone(value) {
 
 /* ------------------------------- users ------------------------------- */
 
+const OAUTH_COLUMNS = {
+  google: 'google_id',
+  github: 'github_id',
+  discord: 'discord_id',
+};
+
 const USER_SELECT =
-  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, share_token, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at FROM users';
+  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, discord_id, share_token, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at FROM users';
 
 export function getUserById(id) {
   return db.prepare(`${USER_SELECT} WHERE id = ?`).get(id);
@@ -415,12 +435,14 @@ export function getUserByEmail(email) {
 }
 
 export function getUserByOAuth(provider, providerId) {
-  const column = provider === 'google' ? 'google_id' : 'github_id';
+  const column = OAUTH_COLUMNS[provider];
+  if (!column) return null;
   return db.prepare(`${USER_SELECT} WHERE ${column} = ?`).get(String(providerId));
 }
 
 export function createOAuthUser({ username, displayName, email, emailVerified = false, provider, providerId, avatar, timezone }) {
-  const column = provider === 'google' ? 'google_id' : 'github_id';
+  const column = OAUTH_COLUMNS[provider];
+  if (!column) throw new Error(`Unsupported OAuth provider: ${provider}`);
   const tz = normalizeTimeZone(timezone) || DEFAULT_TIMEZONE;
   const info = db
     .prepare(
@@ -441,7 +463,8 @@ export function createOAuthUser({ username, displayName, email, emailVerified = 
 }
 
 export function linkOAuth(userId, provider, providerId, email, avatar) {
-  const column = provider === 'google' ? 'google_id' : 'github_id';
+  const column = OAUTH_COLUMNS[provider];
+  if (!column) throw new Error(`Unsupported OAuth provider: ${provider}`);
   // Only fill an email when the account has none yet, or mark it verified when it matches.
   if (email) {
     const existing = db.prepare('SELECT email FROM users WHERE id = ?').get(userId);
@@ -1951,6 +1974,127 @@ export function blockUser(blockerId, targetId) {
   db.prepare(
     'INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)',
   ).run(blockerId, targetId, new Date().toISOString());
+  db.prepare(
+    'DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
+  ).run(blockerId, targetId, targetId, blockerId);
+}
+
+/* ------------------------------ friends ------------------------------ */
+
+function friendOut(row) {
+  return {
+    userId: Number(row.id),
+    username: row.username,
+    displayName: row.display_name,
+    avatar: row.avatar ?? null,
+    since: row.updated_at || row.created_at,
+  };
+}
+
+export function listFriends(userId) {
+  const acceptedRows = db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.avatar, f.created_at, f.updated_at
+       FROM friendships f
+       JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END
+       WHERE (f.user_id = ? OR f.friend_id = ?) AND f.status = 'accepted'
+       ORDER BY u.display_name COLLATE NOCASE ASC`,
+    )
+    .all(userId, userId, userId);
+
+  const incomingRows = db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.avatar, f.created_at, f.updated_at
+       FROM friendships f
+       JOIN users u ON u.id = f.user_id
+       WHERE f.friend_id = ? AND f.status = 'pending'
+       ORDER BY f.created_at DESC`,
+    )
+    .all(userId);
+
+  const outgoingRows = db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.avatar, f.created_at, f.updated_at
+       FROM friendships f
+       JOIN users u ON u.id = f.friend_id
+       WHERE f.user_id = ? AND f.status = 'pending'
+       ORDER BY f.created_at DESC`,
+    )
+    .all(userId);
+
+  return {
+    friends: acceptedRows.map(friendOut),
+    incoming: incomingRows.map(friendOut),
+    outgoing: outgoingRows.map(friendOut),
+  };
+}
+
+export function sendFriendRequest(fromUserId, rawUsername) {
+  const clean = String(rawUsername || '').trim().replace(/^@+/, '');
+  if (!clean) return { error: 'Enter a username to add a friend.', status: 400 };
+
+  const target = getUserByUsername(clean);
+  if (!target) return { error: `No user found with @${clean}.`, status: 404 };
+  if (Number(target.id) === Number(fromUserId)) {
+    return { error: 'You cannot add yourself as a friend.', status: 400 };
+  }
+  if (isBlockedBetween(fromUserId, target.id)) {
+    return { error: 'Cannot send a friend request because one of you has blocked the other.', status: 403 };
+  }
+
+  const existing = db
+    .prepare(
+      `SELECT id, user_id, friend_id, status FROM friendships
+       WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)`,
+    )
+    .get(fromUserId, target.id, target.id, fromUserId);
+
+  const now = new Date().toISOString();
+  if (existing) {
+    if (existing.status === 'accepted') {
+      return { error: `You are already friends with @${target.username}.`, status: 409 };
+    }
+    if (Number(existing.user_id) === Number(fromUserId)) {
+      return { error: `Friend request already sent to @${target.username}.`, status: 409 };
+    }
+    // Target already sent us a request — accept it immediately.
+    db.prepare("UPDATE friendships SET status = 'accepted', updated_at = ? WHERE id = ?").run(now, existing.id);
+    return { ok: true, accepted: true, targetId: Number(target.id), targetUsername: target.username };
+  }
+
+  db.prepare(
+    "INSERT INTO friendships (user_id, friend_id, status, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?)",
+  ).run(fromUserId, target.id, now, now);
+
+  return { ok: true, accepted: false, targetId: Number(target.id), targetUsername: target.username };
+}
+
+export function respondFriendRequest(userId, requesterId, accept) {
+  const row = db
+    .prepare(
+      "SELECT id FROM friendships WHERE user_id = ? AND friend_id = ? AND status = 'pending'",
+    )
+    .get(requesterId, userId);
+  if (!row) return false;
+
+  if (accept) {
+    db.prepare("UPDATE friendships SET status = 'accepted', updated_at = ? WHERE id = ?").run(
+      new Date().toISOString(),
+      row.id,
+    );
+  } else {
+    db.prepare('DELETE FROM friendships WHERE id = ?').run(row.id);
+  }
+  return true;
+}
+
+export function removeFriend(userId, otherUserId) {
+  const info = db
+    .prepare(
+      'DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
+    )
+    .run(userId, otherUserId, otherUserId, userId);
+  return Number(info.changes) > 0;
 }
 
 export function unblockUser(blockerId, targetId) {

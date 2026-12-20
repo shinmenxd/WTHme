@@ -9,7 +9,6 @@ export default tseslint.config(
       'dist/**',
       'node_modules/**',
       'data/**',
-      'mockups/**',
       'test-results/**',
       'playwright-report/**',
       'pc-tracker/**',

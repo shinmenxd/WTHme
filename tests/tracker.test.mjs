@@ -66,27 +66,27 @@ test('PC tracker pauses after 2 minutes idle, on pause flag, and skips excluded 
   const excludeFile = path.join(tmp, 'exclude.txt');
   fs.writeFileSync(excludeFile, '# private apps\nspotify\n');
   const events = [];
-  // 0..10s on GTA 5.
-  for (let at = 0; at <= 10; at += 2) events.push({ at, process: 'GTA5', idleMs: 0 });
+  // 0..10s on VS Code (non-game apps pause when idle; mapped games stay active for gamepads).
+  for (let at = 0; at <= 10; at += 2) events.push({ at, process: 'code', idleMs: 0 });
   // Idle for 2m+ at 12s and 14s: must not count.
-  events.push({ at: 12, process: 'GTA5', idleMs: 125_000 });
-  events.push({ at: 14, process: 'GTA5', idleMs: 130_000 });
+  events.push({ at: 12, process: 'code', idleMs: 125_000 });
+  events.push({ at: 14, process: 'code', idleMs: 130_000 });
   // Excluded private app: must not appear at all.
   events.push({ at: 16, process: 'spotify' });
   events.push({ at: 18, process: 'spotify' });
   // Paused flag: must not count.
-  events.push({ at: 20, process: 'GTA5', paused: true });
-  events.push({ at: 22, process: 'GTA5', paused: true });
+  events.push({ at: 20, process: 'code', paused: true });
+  events.push({ at: 22, process: 'code', paused: true });
   // A different app after a simulated sleep gap (> IdleSeconds) is not counted on wake.
   events.push({ at: 4000, process: 'notepad' });
   events.push({ at: 4002, process: 'notepad' });
   events.push({ at: 4004, process: 'notepad' });
   events.push({ at: 4006, process: 'notepad' });
   const result = runPcTracker(events, ['-ExcludedApps', 'discord'], { excludeFile });
-  const gta = result.entries.filter((item) => item.name === 'GTA 5');
+  const vscode = result.entries.filter((item) => item.name === 'VS Code');
   const notepad = result.entries.filter((item) => item.name === 'Notepad');
-  assert.equal(gta.length, 1);
-  assert.equal(gta[0].seconds, 10, 'idle and paused polls must not count');
+  assert.equal(vscode.length, 1);
+  assert.equal(vscode[0].seconds, 10, 'idle and paused polls must not count');
   assert.equal(notepad.length, 1);
   assert.ok(notepad[0].seconds <= 8, 'the sleep gap must not be counted');
   assert.ok(notepad[0].seconds >= 5, 'the small active time after waking still counts');

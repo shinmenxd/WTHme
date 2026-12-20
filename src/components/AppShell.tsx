@@ -19,6 +19,7 @@ import {
   Sun,
   Timer,
   Trophy,
+  UserPlus,
   Users,
   Volume2,
   VolumeX,
@@ -159,6 +160,10 @@ export function AppShell() {
           <NavLink to="/rooms" className={navClass}>
             <Users size={17} />
             <span>Rooms</span>
+          </NavLink>
+          <NavLink to="/friends" className={navClass}>
+            <UserPlus size={17} />
+            <span>Friends</span>
           </NavLink>
           {specialFocus.allows('privateChat') && (
             <NavLink to="/chat" className={navClass}>

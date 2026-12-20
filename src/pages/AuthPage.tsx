@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { Brand } from '../components/Logo';
 
 type AuthMode = 'login' | 'register' | 'forgot';
-type OAuthProvider = 'google' | 'github';
+type OAuthProvider = 'google' | 'github' | 'discord';
 
 function GoogleMark() {
   return (
@@ -48,6 +48,14 @@ function GithubMark() {
   );
 }
 
+function DiscordMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="#5865F2" aria-hidden="true">
+      <path d="M20.32 4.37a19.8 19.8 0 0 0-4.93-1.51.07.07 0 0 0-.08.04c-.21.38-.45.88-.61 1.27a18.3 18.3 0 0 0-5.4 0c-.16-.4-.41-.89-.62-1.27a.08.08 0 0 0-.08-.04A19.7 19.7 0 0 0 3.68 4.37a.07.07 0 0 0-.03.03C.53 9.04-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 6 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.08.08 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.08.08 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.8 19.8 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z" />
+    </svg>
+  );
+}
+
 export function AuthPage() {
   const { login, register } = useAuth();
   const [mode, setMode] = useState<AuthMode>('login');
@@ -67,6 +75,7 @@ export function AuthPage() {
   const [providers, setProviders] = useState<Record<OAuthProvider, boolean>>({
     google: false,
     github: false,
+    discord: false,
   });
   const [submitting, setSubmitting] = useState(false);
 
@@ -76,7 +85,13 @@ export function AuthPage() {
     api
       .oauthProviders()
       .then((result) => {
-        if (!cancelled) setProviders({ google: result.google, github: result.github });
+        if (!cancelled) {
+          setProviders({
+            google: result.google,
+            github: result.github,
+            discord: Boolean(result.discord),
+          });
+        }
       })
       .catch(() => {});
     return () => {
@@ -85,9 +100,13 @@ export function AuthPage() {
   }, []);
 
   const startOAuth = (provider: OAuthProvider) => {
-    const label = provider === 'google' ? 'Google' : 'GitHub';
+    const labels: Record<OAuthProvider, string> = {
+      google: 'Google',
+      github: 'GitHub',
+      discord: 'Discord',
+    };
     if (!providers[provider]) {
-      setError(`${label} sign-in is not set up yet.`);
+      setError(`${labels[provider]} sign-in is not set up yet.`);
       return;
     }
     setError(null);
@@ -272,6 +291,16 @@ export function AuthPage() {
             >
               <GithubMark />
               Continue with GitHub
+            </button>
+            <button
+              type="button"
+              className="oauth-button"
+              onClick={() => startOAuth('discord')}
+              disabled={submitting}
+              title={providers.discord ? undefined : 'Discord sign-in is not set up yet.'}
+            >
+              <DiscordMark />
+              Continue with Discord
             </button>
           </div>}
 

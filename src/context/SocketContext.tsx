@@ -69,6 +69,7 @@ type SocketContextValue = {
   sendTyping: (target: { roomId: number } | { toUserId: number }, typing: boolean) => void;
   controlRoomTimer: (roomId: number, action: string, durations?: Record<string, number>) => boolean;
   subscribeChat: (listener: (message: ChatMessage) => void) => () => void;
+  subscribeFriends: (listener: () => void) => () => void;
 };
 
 const SocketContext = createContext<SocketContextValue | null>(null);
@@ -157,6 +158,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const peerConnsRef = useRef<Map<number, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const chatListenersRef = useRef<Set<(message: ChatMessage) => void>>(new Set());
+  const friendListenersRef = useRef<Set<() => void>>(new Set());
   const prevRoomTimerRef = useRef<{ roomId: number; status: string } | null>(null);
   const prevMemberKindsRef = useRef<Map<number, string>>(new Map());
   const lastRemoteChimeRef = useRef(0);
@@ -1131,6 +1133,11 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           break;
         }
 
+        case 'friends.update': {
+          for (const listener of [...friendListenersRef.current]) listener();
+          break;
+        }
+
         case 'chat.typing': {
           const fromUserId = Number(msg.fromUserId);
           if (!Number.isInteger(fromUserId) || fromUserId === userId) break;
@@ -1414,6 +1421,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const subscribeFriends = useCallback((listener: () => void) => {
+    friendListenersRef.current.add(listener);
+    return () => {
+      friendListenersRef.current.delete(listener);
+    };
+  }, []);
+
   const value = useMemo<SocketContextValue>(
     () => ({
       connection,
@@ -1451,6 +1465,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       sendTyping,
       controlRoomTimer,
       subscribeChat,
+      subscribeFriends,
     }),
     [
       connection,
@@ -1488,6 +1503,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       sendTyping,
       controlRoomTimer,
       subscribeChat,
+      subscribeFriends,
     ],
   );
 

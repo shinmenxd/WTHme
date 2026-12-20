@@ -1,0 +1,649 @@
+/* ==========================================================================
+   Soft Sage theme
+   Clean light surfaces, deep green accent, soft mint glows.
+    ========================================================================== */
+
+:root {
+  --bg: #f1f5ee;
+  --surface: #ffffff;
+  --surface-soft: #f6f9f5;
+  --surface-strong: #e3efe7;
+  --ink: #16241d;
+  --ink-soft: #3d4b43;
+  --muted: #6b7a71;
+  --line: #e0e8dd;
+  --line-strong: #c8d8cc;
+  --moss: #1f6b51;
+  --moss-deep: #134735;
+  --moss-mid: #1a5a44;
+  --moss-light: #dcefe4;
+  --sage: #8fb8a1;
+  --clay: #ef7b54;
+  --clay-deep: #d65f38;
+  --ochre: #f0b94a;
+  --gold-soft: #fde8c8;
+  --danger: #b4442f;
+  --success: #1f6b51;
+  --cream: #ffffff;
+  --shadow: 0 26px 54px -44px rgba(22, 36, 29, 0.45);
+  --shadow-lift: 0 34px 60px -42px rgba(22, 36, 29, 0.5);
+  --radius-xl: 28px;
+  --radius-lg: 24px;
+  --radius-md: 16px;
+  --body: 'Epilogue Variable', 'Epilogue', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+body {
+  background:
+    radial-gradient(900px 520px at 90% -10%, #e3f1e8 0%, transparent 60%),
+    radial-gradient(700px 420px at -10% 110%, #fdeee4 0%, transparent 55%),
+    var(--bg);
+}
+
+body::before {
+  display: none;
+}
+
+:focus-visible,
+.timer-card :focus-visible {
+  outline: 2.5px solid var(--moss);
+}
+
+::selection {
+  background: var(--moss);
+  color: #fff;
+}
+
+/* header and nav */
+.topbar {
+  padding: 20px 28px 16px;
+}
+
+.brand {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.brand-mark {
+  border-radius: 12px;
+  background: linear-gradient(140deg, #2a8a69, #134735);
+  color: #fff;
+  box-shadow: 0 12px 22px -14px rgba(31, 107, 81, 0.85);
+  transform: none;
+}
+
+.main-nav {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: var(--line);
+  box-shadow: 0 18px 34px -30px rgba(22, 36, 29, 0.4);
+}
+
+.nav-link {
+  color: var(--muted);
+}
+
+.nav-link:hover {
+  background: #e6f0ea;
+  color: var(--ink);
+}
+
+.nav-link.is-active {
+  background: var(--moss);
+  color: #fff;
+  box-shadow: 0 10px 18px -12px rgba(31, 107, 81, 0.8);
+}
+
+.user-chip,
+.date-pill {
+  background: #fff;
+  border-color: var(--line);
+}
+
+.user-chip-btn:hover {
+  background: #f6f9f5;
+  border-color: var(--line-strong);
+}
+
+.icon-btn {
+  background: #fff;
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: #eef5f0;
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.ambient-one {
+  background: radial-gradient(circle at 35% 35%, rgba(143, 184, 161, 0.38), rgba(143, 184, 161, 0) 70%);
+}
+
+.ambient-two {
+  background: radial-gradient(circle at 55% 45%, rgba(239, 123, 84, 0.16), rgba(239, 123, 84, 0) 70%);
+}
+
+/* cards */
+.card {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+
+.card.glass-card,
+.glass-panel {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: var(--line);
+  box-shadow:
+    0 26px 54px -44px rgba(22, 36, 29, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.page-head h1 {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.count-chip {
+  border-color: #cfe3d6;
+  background: var(--moss-light);
+  color: var(--moss-deep);
+}
+
+/* buttons */
+.btn-clay {
+  background: var(--moss);
+  color: #fff;
+  box-shadow: 0 14px 24px -14px rgba(31, 107, 81, 0.85);
+}
+
+.btn-clay:hover:not(:disabled) {
+  background: var(--moss-deep);
+}
+
+.btn-soft {
+  background: #f2f6f0;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.btn-soft:hover:not(:disabled) {
+  background: #e6efe8;
+  border-color: #bfd2c4;
+}
+
+.btn-moss {
+  background: var(--moss);
+}
+
+.btn-moss:hover:not(:disabled) {
+  background: var(--moss-deep);
+}
+
+/* timer card */
+.timer-card {
+  --ring: #2a8a69;
+  --glow: rgba(42, 138, 105, 0.28);
+  --tab-active: #1f6b51;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: #fff;
+  box-shadow: 0 34px 64px -48px rgba(22, 36, 29, 0.45);
+}
+
+.timer-card.mode-short,
+.timer-card.mode-long {
+  --ring: #d9a441;
+  --glow: rgba(240, 185, 74, 0.3);
+  --tab-active: #1f6b51;
+}
+
+.timer-card::before {
+  top: -150px;
+  right: -100px;
+  width: 400px;
+  height: 400px;
+  background: radial-gradient(circle at 40% 40%, rgba(220, 239, 228, 0.95), rgba(220, 239, 228, 0) 70%);
+}
+
+.timer-card::after {
+  background: radial-gradient(circle at 55% 45%, rgba(253, 238, 228, 0.9), rgba(253, 238, 228, 0) 70%);
+}
+
+.mode-tabs {
+  border-color: transparent;
+  background: #f2f6f0;
+}
+
+.mode-tabs button {
+  color: var(--muted);
+}
+
+.mode-tabs button:hover:not(:disabled) {
+  background: rgba(31, 107, 81, 0.08);
+  color: var(--ink);
+}
+
+.mode-tabs button[aria-pressed='true'] {
+  background: var(--moss);
+  color: #fff;
+  box-shadow: 0 10px 18px -12px rgba(31, 107, 81, 0.75);
+}
+
+.timer-chime-note {
+  color: var(--muted);
+}
+
+.timer-track {
+  stroke: #e8f0ea;
+}
+
+.timer-kicker {
+  color: var(--moss);
+}
+
+.timer-time {
+  color: var(--ink);
+}
+
+.timer-mode-name {
+  color: var(--muted);
+}
+
+.timer-task {
+  border-color: var(--line);
+  background: #f6f9f5;
+}
+
+.timer-task:focus-within {
+  border-color: rgba(31, 107, 81, 0.45);
+  background: #fff;
+}
+
+.timer-task label,
+.timer-task-select svg {
+  color: var(--muted);
+}
+
+.timer-task-select select {
+  color: var(--ink);
+}
+
+.timer-task-select select:disabled {
+  color: var(--muted);
+}
+
+.btn-on-dark {
+  background: #f2f6f0;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.btn-on-dark:hover:not(:disabled) {
+  background: #e6efe8;
+}
+
+.btn-log-time {
+  border-color: #cfe3d6;
+  background: #fff;
+  color: var(--moss);
+}
+
+.btn-log-time:hover:not(:disabled) {
+  background: #f2f6f0;
+}
+
+.timer-helper {
+  color: var(--muted);
+}
+
+.timer-cycle-note {
+  max-width: 46ch;
+  margin: 10px auto 0;
+  color: var(--moss-deep);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* stats tiles */
+.stat-tile {
+  border-color: var(--line);
+  background: #fff;
+}
+
+.stat-tile:nth-child(1) {
+  background: #dcefe4;
+}
+
+.stat-tile:nth-child(2) {
+  background: #fdeee4;
+}
+
+.stat-tile:nth-child(3) {
+  background: #fdf3dd;
+}
+
+.stat-tile:nth-child(4) {
+  background: #e6f0ea;
+}
+
+.stat-label svg {
+  color: var(--moss);
+}
+
+/* inputs and task rows */
+.text-input {
+  background: #fff;
+  border-color: var(--line);
+}
+
+.task-form .text-input {
+  background: #f6f9f5;
+}
+
+.task-row {
+  background: #f8faf7;
+  border-color: var(--line);
+}
+
+.room-card,
+.room-list li {
+  background: #fff;
+  border-color: var(--line);
+}
+
+/* learning log extras */
+.learn-entries-head-note {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.learn-clear-auto {
+  color: var(--moss);
+  font-weight: 600;
+}
+
+.learn-clear-auto:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.learn-entry {
+  background: #f8faf7;
+  border-color: var(--line);
+}
+
+.learn-text-btn {
+  color: var(--moss);
+}
+
+.toast {
+  background: var(--moss-deep);
+  color: #fff;
+}
+
+.toast-info {
+  background: #3d4b43;
+}
+
+.toast-error {
+  background: #8f3626;
+}
+
+/* Soft Sage: chat and room details */
+.chat-sidebar {
+  background: #f8faf7;
+  border-right-color: var(--line);
+}
+
+.chat-thread:hover,
+.chat-person-row:hover {
+  background: #eef5f0;
+}
+
+.chat-thread.is-active,
+.chat-person-row.is-active {
+  border-color: #cfe3d6;
+  background: #fff;
+  box-shadow: 0 10px 22px -18px rgba(22, 36, 29, 0.4);
+}
+
+.chat-empty-icon {
+  background: var(--moss-light);
+  color: var(--moss-deep);
+}
+
+.chat-bubble {
+  border-color: var(--line);
+  background: #f2f6f0;
+  box-shadow: 0 10px 20px -18px rgba(22, 36, 29, 0.35);
+}
+
+.chat-message.is-mine .chat-bubble {
+  background: var(--moss);
+  color: #fff;
+}
+
+.chat-composer {
+  border-top-color: var(--line);
+}
+
+.chat-input {
+  background: #f6f9f5;
+  border-color: var(--line);
+}
+
+.chat-input:focus {
+  background: #fff;
+  border-color: var(--moss);
+  box-shadow: 0 0 0 3px rgba(31, 107, 81, 0.14);
+}
+
+.group-call-banner {
+  border-color: #cfe3d6;
+  background: var(--moss-light);
+}
+
+.room-mini {
+  border-color: var(--line);
+  background: #f8faf7;
+}
+
+.room-mini:hover {
+  border-color: #cfe3d6;
+  background: #eef5f0;
+}
+
+.room-mini-icon {
+  border-color: var(--line);
+  background: #fff;
+  color: var(--moss);
+}
+
+/* Soft Sage: learning range tabs and CV box */
+.range-tabs {
+  background: #fff;
+  border-color: var(--line);
+}
+
+.range-tabs button {
+  color: var(--muted);
+}
+
+.range-tabs button[aria-pressed='true'] {
+  background: var(--moss);
+  color: #fff;
+}
+
+.learn-cv-box {
+  border-color: var(--line);
+  background: #f2f6f0;
+}
+
+/* ==========================================================================
+   Soft Sage polish + timer edit panel
+   ========================================================================== */
+
+body {
+  background:
+    radial-gradient(900px 520px at 90% -10%, #e3f1e8 0%, transparent 60%),
+    radial-gradient(700px 420px at -10% 110%, #fdeee4 0%, transparent 55%),
+    radial-gradient(640px 400px at 50% 115%, #e8f2ec 0%, transparent 62%),
+    var(--bg);
+}
+
+.card {
+  transition:
+    box-shadow 0.25s ease,
+    border-color 0.25s ease;
+}
+
+.card:hover {
+  box-shadow: var(--shadow-lift);
+}
+
+.main-nav {
+  box-shadow: 0 16px 32px -26px rgba(22, 36, 29, 0.5);
+}
+
+.nav-link.is-active {
+  background: linear-gradient(135deg, #23775b, #154d3a);
+}
+
+.btn-clay {
+  background: linear-gradient(135deg, #24805f, #155641);
+}
+
+.btn-clay:hover:not(:disabled) {
+  background: linear-gradient(135deg, #1c6c50, #0f4232);
+}
+
+.timer-top-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.timer-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #f2f6f0;
+  color: var(--moss-deep);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.timer-edit-btn:hover:not(:disabled),
+.timer-edit-btn.is-open {
+  border-color: #bfd8c9;
+  background: #e2f0e7;
+}
+
+.timer-edit-btn:disabled {
+  opacity: 0.5;
+}
+
+.timer-edit-panel {
+  position: relative;
+  z-index: 2;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #f6f9f5;
+}
+
+.timer-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.timer-edit-grid label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.timer-edit-grid .text-input {
+  width: 100%;
+  height: 42px;
+  background: #fff;
+}
+
+.timer-edit-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.timer-edit-presets span {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.timer-edit-presets button {
+  padding: 6px 11px;
+  border: 1px solid #cfe3d6;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--moss-deep);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.timer-edit-presets button:hover:not(:disabled) {
+  background: var(--moss-light);
+}
+
+.timer-edit-presets button:disabled {
+  opacity: 0.5;
+}
+
+.timer-edit-error {
+  margin-top: 10px;
+  color: var(--danger);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.timer-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.timer-edit-actions .btn {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 0.84rem;
+}
+
+@media (max-width: 640px) {
+  .timer-edit-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

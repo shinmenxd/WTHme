@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   DailyStat,
   Dashboard,
+  FriendsList,
   LeaderboardRow,
   PublicShareData,
   Range,
@@ -71,7 +72,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   me: () => request<{ user: User }>('/api/auth/me'),
 
-  oauthProviders: () => request<{ google: boolean; github: boolean }>('/api/auth/providers'),
+  oauthProviders: () => request<{ google: boolean; github: boolean; discord: boolean }>('/api/auth/providers'),
 
   register: (input: {
     username: string;
@@ -357,6 +358,23 @@ export const api = {
     request<{ ok: true; trackerTokenSet: boolean }>('/api/tracker/token', { method: 'DELETE' }),
 
   voiceConfig: () => request<{ iceServers: RTCIceServer[] }>('/api/voice/config'),
+
+  friends: () => request<FriendsList>('/api/friends'),
+
+  sendFriendRequest: (username: string) =>
+    request<{ ok: true; accepted: boolean; username: string }>('/api/friends/request', {
+      method: 'POST',
+      body: JSON.stringify({ username }),
+    }),
+
+  respondFriendRequest: (userId: number, accept: boolean) =>
+    request<{ ok: true; accepted: boolean }>('/api/friends/respond', {
+      method: 'POST',
+      body: JSON.stringify({ userId, accept }),
+    }),
+
+  removeFriend: (userId: number) =>
+    request<{ ok: true }>(`/api/friends/${userId}`, { method: 'DELETE' }),
 
   publicShare: (token: string) =>
     request<PublicShareData>(`/api/public/share/${encodeURIComponent(token)}`),

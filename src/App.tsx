@@ -11,6 +11,7 @@ import { AuthPage } from './pages/AuthPage';
 import { FocusPage } from './pages/FocusPage';
 const RoomsPage = lazy(() => import('./pages/RoomsPage').then((m) => ({ default: m.RoomsPage })));
 const RoomPage = lazy(() => import('./pages/RoomPage').then((m) => ({ default: m.RoomPage })));
+const FriendsPage = lazy(() => import('./pages/FriendsPage').then((m) => ({ default: m.FriendsPage })));
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
 const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
 const LearningPage = lazy(() => import('./pages/LearningPage').then((m) => ({ default: m.LearningPage })));
@@ -48,6 +49,7 @@ function AuthGate() {
             <Route path="/" element={<FocusPage />} />
             <Route path="/rooms" element={<RoomsPage />} />
             <Route path="/rooms/:roomId" element={<RoomPage />} />
+            <Route path="/friends" element={<FriendsPage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/compare" element={<ComparePage />} />
             <Route path="/learning" element={<LearningPage />} />

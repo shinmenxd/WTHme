@@ -285,6 +285,20 @@ export type Notice = {
 
 export type BlockedUser = ChatUser & { blockedAt: string };
 
+export type FriendEntry = {
+  userId: number;
+  username: string;
+  displayName: string;
+  avatar: string | null;
+  since: string;
+};
+
+export type FriendsList = {
+  friends: FriendEntry[];
+  incoming: FriendEntry[];
+  outgoing: FriendEntry[];
+};
+
 export type ReportReason = 'spam' | 'harassment' | 'abuse' | 'inappropriate' | 'impersonation' | 'other';
 
 export type AdminReport = {

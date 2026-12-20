@@ -61,6 +61,11 @@ const OAUTH_PROVIDERS = {
     clientId: process.env.GITHUB_CLIENT_ID ?? '',
     clientSecret: process.env.GITHUB_CLIENT_SECRET ?? '',
   },
+  discord: {
+    label: 'Discord',
+    clientId: process.env.DISCORD_CLIENT_ID ?? '',
+    clientSecret: process.env.DISCORD_CLIENT_SECRET ?? '',
+  },
 };
 
 const logger = createLogger(process.env);
@@ -659,7 +664,11 @@ function oauthReady(provider) {
 
 function oauthBaseUrl(req) {
   if (APP_URL) return APP_URL;
-  return `${req.protocol}://${req.get('host')}`;
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const proto = forwardedProto || req.protocol;
+  const host = forwardedHost || req.get('host');
+  return `${proto}://${host}`;
 }
 
 function oauthRedirectUri(req, provider) {
@@ -721,6 +730,7 @@ async function fetchGithubProfile(code, redirectUri, config) {
       redirect_uri: redirectUri,
     }).toString(),
   });
+  if (token?.error) throw new Error(token.error_description || token.error);
   if (!token?.access_token) throw new Error('GitHub did not return an access token.');
 
   const headers = {
@@ -754,6 +764,38 @@ async function fetchGithubProfile(code, redirectUri, config) {
   };
 }
 
+async function fetchDiscordProfile(code, redirectUri, config) {
+  const token = await fetchJson('https://discord.com/api/oauth2/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams({
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+    }).toString(),
+  });
+  if (!token?.access_token) throw new Error('Discord did not return an access token.');
+
+  const info = await fetchJson('https://discord.com/api/users/@me', {
+    headers: { Authorization: `Bearer ${token.access_token}`, Accept: 'application/json' },
+  });
+  if (!info?.id) throw new Error('Discord did not return a profile.');
+
+  const email = info.verified && info.email ? String(info.email).toLowerCase() : null;
+  const avatar = info.avatar
+    ? httpsUrl(`https://cdn.discordapp.com/avatars/${info.id}/${info.avatar}.png?size=256`)
+    : null;
+  return {
+    providerId: String(info.id),
+    email,
+    name: info.global_name || info.username || '',
+    usernameHint: info.username || 'user',
+    avatar,
+  };
+}
+
 function uniqueUsername(hint) {
   let base = String(hint || '')
     .toLowerCase()
@@ -779,7 +821,12 @@ function resolveOAuthUser(provider, profile) {
   if (profile.email) {
     const byEmail = store.getUserByEmail(profile.email);
     if (byEmail) {
-      const existingId = provider === 'google' ? byEmail.google_id : byEmail.github_id;
+      const existingId =
+        provider === 'google'
+          ? byEmail.google_id
+          : provider === 'github'
+            ? byEmail.github_id
+            : byEmail.discord_id;
       if (existingId && existingId !== profile.providerId) {
         throw new OAuthUserError('This email is already linked to a different sign-in.');
       }
@@ -805,7 +852,11 @@ function resolveOAuthUser(provider, profile) {
 }
 
 app.get('/api/auth/providers', (req, res) => {
-  res.json({ google: oauthReady('google'), github: oauthReady('github') });
+  res.json({
+    google: oauthReady('google'),
+    github: oauthReady('github'),
+    discord: oauthReady('discord'),
+  });
 });
 
 app.get('/api/auth/:provider/start', (req, res) => {
@@ -826,16 +877,24 @@ app.get('/api/auth/:provider/start', (req, res) => {
   });
 
   const redirectUri = oauthRedirectUri(req, provider);
-  const url =
-    provider === 'google'
-      ? new URL('https://accounts.google.com/o/oauth2/v2/auth')
-      : new URL('https://github.com/login/oauth/authorize');
+  const authUrls = {
+    google: 'https://accounts.google.com/o/oauth2/v2/auth',
+    github: 'https://github.com/login/oauth/authorize',
+    discord: 'https://discord.com/oauth2/authorize',
+  };
+  const scopes = {
+    google: 'openid email profile',
+    github: 'read:user user:email',
+    discord: 'identify email',
+  };
+  const url = new URL(authUrls[provider]);
   url.searchParams.set('client_id', config.clientId);
   url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', provider === 'google' ? 'openid email profile' : 'read:user user:email');
+  url.searchParams.set('scope', scopes[provider]);
   url.searchParams.set('state', state);
   if (provider === 'google') url.searchParams.set('prompt', 'select_account');
+  if (provider === 'discord') url.searchParams.set('prompt', 'consent');
   return res.redirect(url.toString());
 });
 
@@ -872,7 +931,9 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
     const profile =
       provider === 'google'
         ? await fetchGoogleProfile(code, redirectUri, config)
-        : await fetchGithubProfile(code, redirectUri, config);
+        : provider === 'github'
+          ? await fetchGithubProfile(code, redirectUri, config)
+          : await fetchDiscordProfile(code, redirectUri, config);
     const user = resolveOAuthUser(provider, profile);
     if (store.isSuspended(user)) {
       return oauthErrorRedirect(res, 'This account is suspended. Contact the administrator.');
@@ -1081,6 +1142,53 @@ app.get('/api/leaderboard', requireAuth, (req, res) => {
     isMe: row.userId === req.user.id,
   }));
   res.json({ range, rows });
+});
+
+/* ------------------------------ friends ------------------------------ */
+
+function notifyFriendsUpdate(...userIds) {
+  for (const uid of userIds) {
+    const client = clientsByUser.get(Number(uid));
+    if (client) send(client.ws, { type: 'friends.update' });
+  }
+}
+
+app.get('/api/friends', requireAuth, (req, res) => {
+  res.json(store.listFriends(req.user.id));
+});
+
+app.post('/api/friends/request', requireAuth, (req, res) => {
+  const result = store.sendFriendRequest(req.user.id, req.body?.username);
+  if (result.error) return res.status(result.status || 400).json({ error: result.error });
+  notifyFriendsUpdate(req.user.id, result.targetId);
+  return res.json({
+    ok: true,
+    accepted: Boolean(result.accepted),
+    username: result.targetUsername,
+  });
+});
+
+app.post('/api/friends/respond', requireAuth, (req, res) => {
+  const requesterId = Number(req.body?.userId);
+  const accept = Boolean(req.body?.accept);
+  if (!Number.isInteger(requesterId) || requesterId < 1) {
+    return res.status(400).json({ error: 'Choose a valid friend request.' });
+  }
+  const updated = store.respondFriendRequest(req.user.id, requesterId, accept);
+  if (!updated) return res.status(404).json({ error: 'Friend request not found.' });
+  notifyFriendsUpdate(req.user.id, requesterId);
+  return res.json({ ok: true, accepted: accept });
+});
+
+app.delete('/api/friends/:userId', requireAuth, (req, res) => {
+  const otherId = Number(req.params.userId);
+  if (!Number.isInteger(otherId) || otherId < 1) {
+    return res.status(400).json({ error: 'Choose a person to remove.' });
+  }
+  const removed = store.removeFriend(req.user.id, otherId);
+  if (!removed) return res.status(404).json({ error: 'Friend not found.' });
+  notifyFriendsUpdate(req.user.id, otherId);
+  return res.json({ ok: true });
 });
 
 /* ----------------------- blocks, reports, moderation ----------------- */

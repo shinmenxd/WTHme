@@ -101,6 +101,49 @@
     }
   }
 
+  function initHeaderScroll() {
+    var header = document.querySelector(".site-header");
+    if (!header) return;
+    function sync() {
+      header.setAttribute("data-scrolled", window.scrollY > 12 ? "true" : "false");
+    }
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+  }
+
+  function initScrollReveal() {
+    if (
+      typeof IntersectionObserver === "undefined" ||
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    ) {
+      return;
+    }
+
+    var targets = document.querySelectorAll(
+      ".section-heading, .feature-row, .card-grid article, .shot-wide, .privacy-grid, .final"
+    );
+    if (!targets.length) return;
+
+    document.documentElement.classList.add("has-reveal");
+
+    var observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add("is-visible");
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -36px 0px" }
+    );
+
+    targets.forEach(function (el) {
+      observer.observe(el);
+    });
+  }
+
   detectPlatform();
   refreshLatestRelease();
+  initHeaderScroll();
+  initScrollReveal();
 })();

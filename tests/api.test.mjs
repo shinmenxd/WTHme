@@ -557,3 +557,63 @@ test('login attempts are rate limited', async () => {
   }
   assert.equal(last.status, 429);
 });
+
+test('oauth providers endpoint includes google, github and discord', async () => {
+  const client = createClient(srv.base);
+  const res = await client.get('/api/auth/providers');
+  assert.equal(res.status, 200);
+  assert.equal(typeof res.data.google, 'boolean');
+  assert.equal(typeof res.data.github, 'boolean');
+  assert.equal(typeof res.data.discord, 'boolean');
+});
+
+test('friends: request by unique @username, accept, list and remove', async () => {
+  const alice = createClient(srv.base);
+  const bob = createClient(srv.base);
+  const aliceUser = await alice.register('alice_handle', 'Alice');
+  const bobUser = await bob.register('bob_handle', 'Bob');
+  assert.ok(aliceUser.id);
+  assert.ok(bobUser.id);
+
+  // Cannot add self
+  const selfRes = await alice.post('/api/friends/request', { username: '@alice_handle' });
+  assert.equal(selfRes.status, 400);
+
+  // Alice sends request to Bob using @bob_handle
+  const reqRes = await alice.post('/api/friends/request', { username: '@bob_handle' });
+  assert.equal(reqRes.status, 200);
+  assert.equal(reqRes.data.accepted, false);
+
+  // Bob sees incoming request; Alice sees outgoing
+  const bobList1 = await bob.get('/api/friends');
+  assert.equal(bobList1.status, 200);
+  assert.equal(bobList1.data.incoming.length, 1);
+  assert.equal(bobList1.data.incoming[0].username, 'alice_handle');
+
+  const aliceList1 = await alice.get('/api/friends');
+  assert.equal(aliceList1.data.outgoing.length, 1);
+  assert.equal(aliceList1.data.outgoing[0].username, 'bob_handle');
+
+  // Bob accepts
+  const acceptRes = await bob.post('/api/friends/respond', {
+    userId: aliceUser.id,
+    accept: true,
+  });
+  assert.equal(acceptRes.status, 200);
+
+  // Both see each other in Friend List
+  const aliceList2 = await alice.get('/api/friends');
+  assert.equal(aliceList2.data.friends.length, 1);
+  assert.equal(aliceList2.data.friends[0].username, 'bob_handle');
+
+  const bobList2 = await bob.get('/api/friends');
+  assert.equal(bobList2.data.friends.length, 1);
+  assert.equal(bobList2.data.friends[0].username, 'alice_handle');
+
+  // Alice removes Bob
+  const delRes = await alice.del(`/api/friends/${bobUser.id}`);
+  assert.equal(delRes.status, 200);
+
+  const bobList3 = await bob.get('/api/friends');
+  assert.equal(bobList3.data.friends.length, 0);
+});

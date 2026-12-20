@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Ban, Flag, LoaderCircle, MessageCircle, Mic, MicOff, MonitorUp, MonitorX, Phone, PhoneOff, Send, Users, Volume2, VolumeX } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -27,7 +27,11 @@ export function ChatPage() {
   const socket = useSocket();
   const specialFocus = useSpecialFocus();
   const myId = user?.id ?? -1;
-  const [active, setActive] = useState<number | null>(null);
+  const [searchParams] = useSearchParams();
+  const [active, setActive] = useState<number | null>(() => {
+    const raw = Number(searchParams.get('user'));
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  });
   const [threads, setThreads] = useState<Record<string, ChatMessage[]>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
   const [blocked, setBlocked] = useState<BlockedUser[]>([]);
