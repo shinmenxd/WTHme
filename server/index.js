@@ -2250,11 +2250,13 @@ function cleanupClient(client) {
     });
   }
   const detachedRoomId = client.roomId;
+  // Unregister before broadcasting, or presenceMembers() still sees this
+  // user as connected and skips their detached "away" entry.
+  if (clientsByUser.get(client.userId) === client) clientsByUser.delete(client.userId);
+  clientsByWs.delete(client.ws);
   removeFromRoom(client);
   if (detachedRoomId != null) broadcastRoomState(detachedRoomId);
   if (client.callKey != null) leaveCall(client);
-  if (clientsByUser.get(client.userId) === client) clientsByUser.delete(client.userId);
-  clientsByWs.delete(client.ws);
   broadcastLobby();
   broadcastCalls();
   broadcastPresence();

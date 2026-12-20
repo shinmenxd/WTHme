@@ -291,3 +291,33 @@ test('disconnect and reconnect update presence; a second tab replaces the first'
   wsA2.send({ type: 'status.update', kind: 'idle', endsAt: null, taskTitle: null });
   wsA2.close();
 });
+
+test('a running watch stays visible as away after the tab closes', async () => {
+  const dave = createClient(srv.base);
+  const daveId = (await dave.register('dave', 'Dave')).id;
+  await dave.patch('/api/account/privacy', { shareActivity: true });
+  await dave.post(`/api/rooms/${roomId}/join`, {});
+
+  const wsA2 = wsConnect(srv.base, alice.cookie);
+  const wsD = wsConnect(srv.base, dave.cookie);
+  await Promise.all([wsA2.opened(), wsD.opened()]);
+  await Promise.all([wsA2.waitFor('hello'), wsD.waitFor('hello')]);
+  wsA2.send({ type: 'room.join', roomId });
+  wsD.send({ type: 'room.join', roomId });
+  wsD.send({ type: 'status.update', kind: 'tracking', startedAt: Date.now() - 60_000, taskTitle: 'GTA 5' });
+  await wsA2.waitFor(
+    (msg) =>
+      msg.type === 'room.state' &&
+      msg.room.members.some((m) => m.userId === daveId && m.status?.kind === 'tracking'),
+  );
+
+  wsA2.clear();
+  wsD.close();
+  const away = await wsA2.waitFor(
+    (msg) =>
+      msg.type === 'room.state' &&
+      msg.room.members.some((m) => m.userId === daveId && m.away === true && m.status?.taskTitle === 'GTA 5'),
+  );
+  assert.ok(away);
+  wsA2.close();
+});
