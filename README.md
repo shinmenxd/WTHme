@@ -68,20 +68,35 @@ or connects the desktop app to it from **Server settings**. See
 
 ## What is inside
 
-### Focus timer and tasks
+![The focus page: Pomodoro timer, a running stopwatch, tasks and today's stats](docs/images/focus.webp)
+
+### Focus timer, stopwatch and tasks
 
 - 25-minute focus rounds with short and long breaks, three presets
   (Classic 25/5/15, Deep 50/10/20, Quick 15/3/10), or your own times.
 - Start, pause, resume, reset and skip. **Finish & log** saves the exact time
   you focused, down to the second, with a one-minute minimum.
+- A count-up **stopwatch** for everything that is not a Pomodoro round: type
+  what you are doing, start it, and the time keeps counting up until you stop
+  and log it against that activity.
 - Tasks with tracked time. The round you are running goes to the task you
   selected, including rounds you finish early.
+- A soft chime and a small pulse animation when a watch starts or stops —
+  yours, or a room member's. Sounds can be switched off in settings.
+- Timers keep running in the background. Close the tab and reopen it, and
+  the stopwatch resumes with the right elapsed time. In a room, friends keep
+  seeing your watch as "away" while you are gone. The desktop app minimises
+  to the system tray instead of quitting, so timers and presence stay live.
 
 ### Study rooms
 
+![A study room: live presence showing who is tracking what, room chat and a typing indicator](docs/images/room.webp)
+
 - Public rooms anyone can join, and private rooms that need an invite link.
-- Live presence: who is in the room, what each person is working on, and how
-  much time is left on their timer.
+- Live presence: who is in the room and what each person is running right
+  now — "Focusing on Maths · 12:04 left" or "Tracking GTA 5 · 24:31" — with
+  the app or game logo next to it, ticking live. Sharing your activity is
+  opt-in; until you allow it, members only see that you are online.
 - A shared room Pomodoro timer controlled by the owner or a moderator.
   Everyone sees the same phase, even if they join late.
 - Member roles, invite links with expiry and use limits, remove/ban controls,
@@ -89,18 +104,21 @@ or connects the desktop app to it from **Server settings**. See
 
 ### Chat, voice calls and screen sharing
 
-- Member-only room chat and private messages.
+- Member-only room chat and private messages, with a typing indicator that
+  shows the person's photo while they type.
 - Room and private voice calls over WebRTC, with mute, deafen, speaking
   indicators and screen sharing from light 480p/15 FPS up to 1080p/60 FPS.
   The default is 720p/15 FPS so games and study apps keep their frame rate.
-  indicators.
 - Block and report controls for users, messages and rooms. Admins review
   reports inside the app.
 
 ### Learning log
 
+![The learning log: entries with app and website logos, time-by-tool bars and weekly charts](docs/images/learning.webp)
+
 - Log time against tools, websites, courses, books, games and topics, with a
-  short note on what you learned.
+  short note on what you learned. Entries carry the app, game or website
+  logo, so a day reads at a glance instead of being a wall of text.
 - Charts by day, tool and topic, plus a public stats page and a CV summary
   you can copy or download.
 - **Recorded time cannot be edited later.** You can change the name, type or
@@ -124,6 +142,24 @@ once, stored only as a hash, and can be rotated or switched off at any time.
 Auto-tracked entries are labelled **Auto** and can be deleted individually or
 all at once.
 
+Auto-tracking is **off until you allow it**. The first time it comes up,
+Wthme explains exactly what is collected — app or site name and duration,
+no window titles by default — and nothing is recorded until you tap Allow.
+Turn it off again any time in settings and the server stops saving tracker
+entries, even if a helper is still running.
+
+### Appearance
+
+![Settings: background picture picker, privacy switches and account options](docs/images/settings.webp)
+
+- Light and dark mode, saved in the browser.
+- Your own **background picture**: pick a photo in settings and the whole
+  app turns into translucent glass over it — cards, navigation and dialogs
+  blur the picture behind them, in both light and dark mode. The picture is
+  stored on your device only and is never uploaded.
+
+![Glass mode: the focus page as translucent panels over a custom background picture](docs/images/glass.webp)
+
 ### Accounts and privacy
 
 - Username/password accounts, with optional Google and GitHub sign-in on a
@@ -133,7 +169,9 @@ all at once.
 - Passwords are stored as scrypt hashes, never as plain text.
 - Per-user timezone, so your study day follows your clock, not the server's.
 - Public stats show numbers only — never chats, tasks, email or tokens.
-- Light and dark mode, saved in the browser.
+- Permission-first by design: auto-tracking and sharing your activity in
+  rooms both stay off until you turn them on, and the choice is enforced on
+  the server, not just hidden in the interface.
 
 ## Run it yourself
 
@@ -242,6 +280,11 @@ the GitHub Actions workflow when a `v*` tag is pushed.
   call would need an SFU.
 - Auto-tracked time comes from the user's own tracker helper. It is labelled
   as auto-tracked, but it is not independently verified.
+- The "away" watch friends see after you close the tab is held in server
+  memory, so a server restart forgets it. Your own stopwatch still resumes
+  correctly when you reopen Wthme.
+- A custom background picture lives on the device where you set it; it does
+  not sync to your other devices.
 - Google/GitHub sign-in, email delivery and TURN need your own accounts and
   keys on a hosted server.
 - Desktop builds are unsigned until code-signing certificates are added.
