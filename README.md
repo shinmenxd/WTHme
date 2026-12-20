@@ -172,7 +172,7 @@ entries, even if a helper is still running.
   stored on your device only and is never uploaded.
 
 <p align="center">
-  <img src="docs/images/glass.webp" alt="Glass mode: the focus page as translucent panels over a custom background picture" width="100%" />
+  <img src="docs/images/glass.png" alt="Glass mode: the focus page as translucent dark glass panels over a custom dusk background picture" width="100%" />
 </p>
 
 ### Accounts and privacy
