@@ -9,20 +9,7 @@
       content="Wthme is a shared Pomodoro timer with study rooms, chat, group and private calls, tasks, and friendly progress graphs."
     />
     <title>Wthme — focus together</title>
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem('wthme-theme');
-          var theme =
-            saved === 'dark' || saved === 'light'
-              ? saved
-              : window.matchMedia('(prefers-color-scheme: dark)').matches
-                ? 'dark'
-                : 'light';
-          document.documentElement.setAttribute('data-theme', theme);
-        } catch (error) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>
