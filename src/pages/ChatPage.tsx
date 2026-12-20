@@ -251,7 +251,7 @@ export function ChatPage() {
             </div>
           )}
 
-          {(socket.voiceError || error) && <p className="chat-call-error" role="alert">{socket.voiceError ?? error}</p>}
+          {(socket.voiceError || error || socket.socketError) && <p className="chat-call-error" role="alert">{socket.voiceError ?? error ?? socket.socketError}</p>}
           {notice && <p className="chat-notice" role="status">{notice}</p>}
 
           <ScreenShareViews localStream={socket.localScreenStream} peers={socket.peers} />
@@ -290,11 +290,6 @@ export function ChatPage() {
             <button type="submit" className="btn btn-clay chat-send-btn" disabled={!draft.trim() || socket.connection !== 'online' || !activeTarget}><Send size={17} />Send</button>
           </form>
           <p className="chat-hint">Press Enter to send. Use Shift + Enter for a new line.</p>
-          <div className="remote-audio" aria-hidden="true">
-            {socket.peers.map((peer) => peer.stream ? (
-              <audio key={peer.userId} autoPlay playsInline muted={socket.deafened} ref={(element) => { if (element && element.srcObject !== peer.stream) element.srcObject = peer.stream; }} />
-            ) : null)}
-          </div>
         </section>
       </div>
     </>

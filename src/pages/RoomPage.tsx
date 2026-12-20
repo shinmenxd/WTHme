@@ -514,11 +514,6 @@ export function RoomPage() {
               )}
             </div>
             <p className="voice-note"><Info size={15} /><span>Only members of this room can join its call. Voice and screen share are peer-to-peer and are not recorded. Default screen share is 720p at 15 FPS to keep your PC light; higher quality is available in the selector.</span></p>
-            <div className="remote-audio" aria-hidden="true">
-              {socket.peers.map((peer) => peer.stream ? (
-                <audio key={peer.userId} autoPlay playsInline muted={socket.deafened} ref={(element) => { if (element && element.srcObject !== peer.stream) element.srcObject = peer.stream; }} />
-              ) : null)}
-            </div>
           </section>
 
           <section className="card room-chat-card" aria-labelledby="room-chat-heading">

@@ -57,6 +57,7 @@ export function AppShell() {
     setScreenQuality,
     toggleScreenShare,
     stopVoice,
+    peers,
   } = useSocket();
   const { notice, dismissNotice } = useNotice();
   const specialFocus = useSpecialFocus();
@@ -93,12 +94,27 @@ export function AppShell() {
   }, [incomingCall, specialFocus, declineIncomingCall]);
 
   useEffect(() => {
-    const unlock = () => unlockAudio();
-    window.addEventListener('pointerdown', unlock, { once: true });
-    window.addEventListener('keydown', unlock, { once: true });
-    return () => {
+    // Keep listening until the AudioContext is confirmed running: a
+    // single gesture does not always resume it (autoplay policy, iOS
+    // 'interrupted' state), and once-only listeners would give up.
+    let done = false;
+    const remove = () => {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
+    };
+    const unlock = () => {
+      void unlockAudio().then((running) => {
+        if (running && !done) {
+          done = true;
+          remove();
+        }
+      });
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      done = true;
+      remove();
     };
   }, []);
 
@@ -225,6 +241,20 @@ export function AppShell() {
           </button>
         </div>
       )}
+
+      {connection === 'suspended' && (
+        <div className="banner" role="alert">
+          <span>Your account is suspended. This tab is disconnected.</span>
+        </div>
+      )}
+
+      {/* Remote call audio lives here, not in a page, so navigating away
+          from the room/chat page does not silence the call. */}
+      <div className="remote-audio" aria-hidden="true">
+        {peers.map((peer) => peer.stream ? (
+          <audio key={peer.userId} autoPlay playsInline muted={deafened} ref={(element) => { if (element && element.srcObject !== peer.stream) element.srcObject = peer.stream; }} />
+        ) : null)}
+      </div>
 
       <main className="page">
         <div key={location.pathname} className="page-enter">

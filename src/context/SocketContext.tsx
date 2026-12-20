@@ -23,7 +23,7 @@ import type {
   RoomSummary,
 } from '../types';
 
-type ConnectionState = 'connecting' | 'online' | 'offline' | 'replaced';
+type ConnectionState = 'connecting' | 'online' | 'offline' | 'replaced' | 'suspended';
 
 export type TypingUser = {
   userId: number;
@@ -125,7 +125,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [screenQuality, setScreenQualityState] = useState<ScreenQualityId>(() => {
     try {
       const saved = window.localStorage.getItem('wthme-screen-quality');
-      return saved && saved in SCREEN_QUALITIES ? (saved as ScreenQualityId) : '720p15';
+      return saved && Object.hasOwn(SCREEN_QUALITIES, saved) ? (saved as ScreenQualityId) : '720p15';
     } catch {
       return '720p15';
     }
@@ -161,6 +161,22 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const prevMemberKindsRef = useRef<Map<number, string>>(new Map());
   const lastRemoteChimeRef = useRef(0);
   const typingTimersRef = useRef<Map<string, number>>(new Map());
+  // Bumped whenever a call is torn down or a new join starts, so an async
+  // join/share that resolves after the user already left can tell it is
+  // stale and release whatever it acquired instead of going live.
+  const callGenerationRef = useRef(0);
+  const joinAttemptRef = useRef<{ generation: number; info: ActiveCall } | null>(null);
+  const pendingJoinRef = useRef<{
+    generation: number;
+    info: ActiveCall;
+    timer: number;
+  } | null>(null);
+  const screenBusyRef = useRef<number | null>(null);
+  const iceConfigFetchedAtRef = useRef(0);
+  const makingOfferRef = useRef<Map<number, boolean>>(new Map());
+  const iceRestartedRef = useRef<Set<number>>(new Set());
+  const disconnectTimersRef = useRef<Map<number, number>>(new Map());
+  const makeOfferRef = useRef<((peer: PeerIdentity) => Promise<void>) | null>(null);
 
   useEffect(() => { screenQualityRef.current = screenQuality; }, [screenQuality]);
 
@@ -227,22 +243,25 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Ice servers (STUN/TURN) come from the server so production can add TURN.
+  // TURN credentials can expire, so a join re-fetches when the last successful
+  // fetch is over 30 minutes old (or never happened).
+  const refreshVoiceConfig = useCallback(async () => {
+    if (Date.now() - iceConfigFetchedAtRef.current < 30 * 60 * 1000) return;
+    try {
+      const result = await api.voiceConfig();
+      if (Array.isArray(result.iceServers) && result.iceServers.length > 0) {
+        iceServersRef.current = result.iceServers;
+      }
+      iceConfigFetchedAtRef.current = Date.now();
+    } catch {
+      // Keep the previous servers; the next join retries the fetch.
+    }
+  }, []);
+
   useEffect(() => {
     if (userId == null) return;
-    let cancelled = false;
-    api
-      .voiceConfig()
-      .then((result) => {
-        if (cancelled) return;
-        if (Array.isArray(result.iceServers) && result.iceServers.length > 0) {
-          iceServersRef.current = result.iceServers;
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
+    void refreshVoiceConfig();
+  }, [userId, refreshVoiceConfig]);
 
   const publishSpeaking = useCallback(
     (active: boolean) => {
@@ -269,8 +288,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         window.AudioContext ??
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
+      let context: AudioContext | null = null;
       try {
-        const context = new AudioCtx();
+        context = new AudioCtx();
+        if (context.state === 'suspended') void context.resume().catch(() => undefined);
         const source = context.createMediaStreamSource(stream);
         const analyser = context.createAnalyser();
         analyser.fftSize = 512;
@@ -286,12 +307,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           const active = !(mutedRef.current || deafenedRef.current) && average > 12;
           publishSpeaking(active);
         }, 200);
+        const activeContext = context;
         speakingCleanupRef.current = () => {
           window.clearInterval(interval);
-          void context.close().catch(() => undefined);
+          void activeContext.close().catch(() => undefined);
         };
       } catch {
         // Speaking detection is an extra; calls still work when it is blocked.
+        if (context) void context.close().catch(() => undefined);
       }
     },
     [publishSpeaking, stopSpeakingDetection],
@@ -324,6 +347,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     }
     pendingIceRef.current.delete(peerId);
     peerIdentitiesRef.current.delete(peerId);
+    makingOfferRef.current.delete(peerId);
+    iceRestartedRef.current.delete(peerId);
+    const disconnectTimer = disconnectTimersRef.current.get(peerId);
+    if (disconnectTimer != null) {
+      window.clearTimeout(disconnectTimer);
+      disconnectTimersRef.current.delete(peerId);
+    }
     setPeers((previous) => previous.filter((peer) => peer.userId !== peerId));
   }, []);
 
@@ -332,6 +362,74 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     pendingIceRef.current.clear();
     setPeers([]);
   }, [closePeer]);
+
+  const clearPendingJoin = useCallback(() => {
+    if (pendingJoinRef.current) {
+      window.clearTimeout(pendingJoinRef.current.timer);
+      pendingJoinRef.current = null;
+    }
+  }, []);
+
+  // Single teardown for every way a call can end locally: leaving, the tab
+  // being replaced (4000), suspension (4003), provider unmount, a rejected
+  // or unacknowledged join. Stops screen + mic + speaking detection, closes
+  // peers and resets call state. Does not tell the server; stopVoice does.
+  const teardownMedia = useCallback(() => {
+    callGenerationRef.current += 1;
+    joinAttemptRef.current = null;
+    clearPendingJoin();
+    clearRingTimer();
+    screenBusyRef.current = null;
+    voiceOnRef.current = false;
+    voiceBusyRef.current = false;
+    activeCallRef.current = null;
+    setActiveCall(null);
+    setVoiceOn(false);
+    setVoiceBusy(false);
+    setMuted(false);
+    mutedRef.current = false;
+    setDeafened(false);
+    deafenedRef.current = false;
+    stopSpeakingDetection();
+    const screen = screenStreamRef.current;
+    screenStreamRef.current = null;
+    setSharingScreen(false);
+    setLocalScreenStream(null);
+    if (screen) screen.getTracks().forEach((track) => track.stop());
+    cleanupAllPeers();
+    const stream = localStreamRef.current;
+    localStreamRef.current = null;
+    if (stream) {
+      stream.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+    }
+  }, [cleanupAllPeers, clearPendingJoin, clearRingTimer, stopSpeakingDetection]);
+
+  const stopVoice = useCallback(() => {
+    teardownMedia();
+    setVoiceError(null);
+    send({ type: 'voice.leave' });
+  }, [send, teardownMedia]);
+
+  // A join is only real once the server acks with voice.joined. If the ack
+  // never arrives (or the server answers with a generic error, handled in
+  // handleMessage), roll the mic back instead of sitting in a phantom call.
+  const armPendingJoin = useCallback(
+    (generation: number, info: ActiveCall) => {
+      clearPendingJoin();
+      const timer = window.setTimeout(() => {
+        if (pendingJoinRef.current?.generation !== generation) return;
+        pendingJoinRef.current = null;
+        if (callGenerationRef.current !== generation || !voiceOnRef.current) return;
+        stopVoice();
+        setVoiceError('Could not join the call. Check your connection and try again.');
+      }, 10_000);
+      pendingJoinRef.current = { generation, info, timer };
+    },
+    [clearPendingJoin, stopVoice],
+  );
 
   const flushIce = useCallback(async (peerId: number, pc: RTCPeerConnection) => {
     const queued = pendingIceRef.current.get(peerId);
@@ -409,10 +507,23 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
         const isScreen = event.track.kind === 'video';
         if (isScreen) {
-          event.track.onended = () => {
+          const clearScreen = () => {
             setPeers((previous) =>
               previous.map((item) =>
-                item.userId === peer.userId ? { ...item, screenStream: null } : item,
+                item.userId === peer.userId && item.screenStream === remoteStream
+                  ? { ...item, screenStream: null }
+                  : item,
+              ),
+            );
+          };
+          // A stopped share usually arrives as mute/removetrack, not ended;
+          // clear the tile then, and restore it if the track unmutes.
+          event.track.onmute = clearScreen;
+          event.track.onended = clearScreen;
+          event.track.onunmute = () => {
+            setPeers((previous) =>
+              previous.map((item) =>
+                item.userId === peer.userId ? { ...item, screenStream: remoteStream } : item,
               ),
             );
           };
@@ -427,12 +538,62 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           ),
         );
       };
+      pc.addEventListener('removetrack', (rawEvent) => {
+        const event = rawEvent as RTCTrackEvent;
+        if (event.track.kind !== 'video') return;
+        if (peerConnsRef.current.get(peer.userId) !== pc) return;
+        setPeers((previous) =>
+          previous.map((item) =>
+            item.userId === peer.userId ? { ...item, screenStream: null } : item,
+          ),
+        );
+      });
       pc.onconnectionstatechange = () => {
         if (!pc) return;
         const state = pc.connectionState;
         setPeers((previous) =>
           previous.map((item) => (item.userId === peer.userId ? { ...item, state } : item)),
         );
+
+        const clearDisconnectTimer = () => {
+          const timer = disconnectTimersRef.current.get(peer.userId);
+          if (timer != null) {
+            window.clearTimeout(timer);
+            disconnectTimersRef.current.delete(peer.userId);
+          }
+        };
+        // One ICE restart per failure episode; 'connected' re-arms it.
+        const restartIceOnce = () => {
+          if (iceRestartedRef.current.has(peer.userId)) return;
+          if (peerConnsRef.current.get(peer.userId) !== pc || pc.connectionState === 'closed') return;
+          iceRestartedRef.current.add(peer.userId);
+          try {
+            pc.restartIce();
+          } catch {
+            // Older engines renegotiate without an explicit restart flag.
+          }
+          const identity = peerIdentitiesRef.current.get(peer.userId);
+          if (identity) void makeOfferRef.current?.(identity);
+        };
+
+        if (state === 'connected') {
+          clearDisconnectTimer();
+          iceRestartedRef.current.delete(peer.userId);
+        } else if (state === 'failed') {
+          clearDisconnectTimer();
+          restartIceOnce();
+        } else if (state === 'disconnected') {
+          clearDisconnectTimer();
+          disconnectTimersRef.current.set(
+            peer.userId,
+            window.setTimeout(() => {
+              disconnectTimersRef.current.delete(peer.userId);
+              if (pc.connectionState === 'disconnected') restartIceOnce();
+            }, 8_000),
+          );
+        } else if (state === 'closed') {
+          clearDisconnectTimer();
+        }
       };
 
       return pc;
@@ -442,18 +603,25 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
   const makeOffer = useCallback(
     async (peer: PeerIdentity) => {
-      const pc = ensurePeer(peer);
-      if (!pc) return;
+      makingOfferRef.current.set(peer.userId, true);
       try {
+        const pc = ensurePeer(peer);
+        if (!pc || pc.connectionState === 'closed') return;
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         send({ type: 'rtc.offer', to: peer.userId, sdp: pc.localDescription });
       } catch {
         setSocketError('Could not connect the call. Leave the call and join again.');
+      } finally {
+        makingOfferRef.current.set(peer.userId, false);
       }
     },
     [ensurePeer, send],
   );
+
+  useEffect(() => {
+    makeOfferRef.current = makeOffer;
+  }, [makeOffer]);
 
   const stopScreenShare = useCallback(async (renegotiate = true) => {
     const screen = screenStreamRef.current;
@@ -462,9 +630,16 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     setLocalScreenStream(null);
     if (!screen) return;
     const tracks = screen.getVideoTracks();
-    for (const [peerId, pc] of peerConnsRef.current) {
+    for (const [peerId, pc] of [...peerConnsRef.current.entries()]) {
+      if (pc.connectionState === 'closed' || pc.signalingState === 'closed') continue;
       for (const sender of pc.getSenders()) {
-        if (sender.track && tracks.includes(sender.track)) pc.removeTrack(sender);
+        if (sender.track && tracks.includes(sender.track)) {
+          try {
+            pc.removeTrack(sender);
+          } catch {
+            // Peer closed mid-teardown; its senders are gone anyway.
+          }
+        }
       }
       if (renegotiate) {
         const identity = peerIdentitiesRef.current.get(peerId);
@@ -501,6 +676,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       await stopScreenShare(true);
       return;
     }
+    if (screenBusyRef.current != null) return;
     if (!voiceOnRef.current) {
       setVoiceError('Join the call before sharing your screen.');
       return;
@@ -509,9 +685,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setVoiceError('Screen sharing is not supported in this browser.');
       return;
     }
+    const generation = callGenerationRef.current;
+    screenBusyRef.current = generation;
+    let screen: MediaStream | null = null;
     try {
       const quality = SCREEN_QUALITIES[screenQualityRef.current];
-      const screen = await navigator.mediaDevices.getDisplayMedia({
+      screen = await navigator.mediaDevices.getDisplayMedia({
         video: {
           width: { ideal: quality.width, max: quality.width },
           height: { ideal: quality.height, max: quality.height },
@@ -519,47 +698,58 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         },
         audio: false,
       });
+      // Left the call while the picker was open: release the capture.
+      if (callGenerationRef.current !== generation || !voiceOnRef.current) {
+        screen.getTracks().forEach((track) => track.stop());
+        return;
+      }
       const [track] = screen.getVideoTracks();
       if (!track) throw new Error('No screen track');
       track.contentHint = 'detail';
       screenStreamRef.current = screen;
       setSharingScreen(true);
       setLocalScreenStream(screen);
-      track.onended = () => void stopScreenShare(true);
-      for (const [peerId, pc] of peerConnsRef.current) {
+      track.onended = () => {
+        if (screenStreamRef.current === screen) void stopScreenShare(true);
+      };
+      // Snapshot: peers can join/leave while offers are in flight. Alone in
+      // the call is fine (future peers get the track in ensurePeer), but if
+      // peers exist and none could take the track, roll the share back.
+      const snapshot = [...peerConnsRef.current.entries()];
+      let added = 0;
+      for (const [peerId, pc] of snapshot) {
+        if (callGenerationRef.current !== generation) return;
+        if (pc.connectionState === 'closed' || pc.signalingState === 'closed') continue;
+        if (pc.getSenders().some((sender) => sender.track === track)) {
+          added += 1;
+          continue;
+        }
         const sender = pc.addTrack(track, screen);
+        added += 1;
         await tuneScreenSender(sender);
         const identity = peerIdentitiesRef.current.get(peerId);
         if (identity) await makeOffer(identity);
       }
+      if (snapshot.length > 0 && added === 0) {
+        throw new Error('No peer could take the screen track');
+      }
+      setVoiceError(null);
     } catch (error) {
+      // Roll back a half-started share so the UI never claims to share a
+      // track nobody received.
+      if (screen && screenStreamRef.current === screen) {
+        await stopScreenShare(true);
+      } else if (screen) {
+        screen.getTracks().forEach((track) => track.stop());
+      }
       const name = error instanceof DOMException ? error.name : '';
       if (name !== 'NotAllowedError' && name !== 'AbortError') {
         setVoiceError('Could not start screen sharing on this device.');
       }
+    } finally {
+      if (screenBusyRef.current === generation) screenBusyRef.current = null;
     }
   }, [makeOffer, stopScreenShare, tuneScreenSender]);
-
-  const stopVoice = useCallback(() => {
-    clearRingTimer();
-    voiceOnRef.current = false;
-    voiceBusyRef.current = false;
-    activeCallRef.current = null;
-    setActiveCall(null);
-    setVoiceOn(false);
-    setVoiceBusy(false);
-    setMuted(false);
-    mutedRef.current = false;
-    setDeafened(false);
-    deafenedRef.current = false;
-    stopSpeakingDetection();
-    void stopScreenShare(false);
-    send({ type: 'voice.leave' });
-    cleanupAllPeers();
-    const stream = localStreamRef.current;
-    localStreamRef.current = null;
-    if (stream) stream.getTracks().forEach((track) => track.stop());
-  }, [cleanupAllPeers, clearRingTimer, send, stopScreenShare, stopSpeakingDetection]);
 
   const startRingTimer = useCallback(
     (target: ChatUser) => {
@@ -570,8 +760,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         const call = activeCallRef.current;
         if (call?.scope !== 'dm' || call.target.userId !== target.userId) return;
         if (peerConnsRef.current.has(target.userId)) return;
-        setVoiceError(`No answer from ${target.displayName}.`);
         stopVoice();
+        setVoiceError(`No answer from ${target.displayName}.`);
       }, 40_000);
     },
     [clearRingTimer, stopVoice],
@@ -580,16 +770,36 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const joinCall = useCallback(
     async (payload: Record<string, unknown>, info: ActiveCall) => {
       if (voiceBusyRef.current) return;
-      if (voiceOnRef.current) stopVoice();
+      if (voiceOnRef.current || pendingJoinRef.current) stopVoice();
+      const generation = callGenerationRef.current + 1;
+      callGenerationRef.current = generation;
+      joinAttemptRef.current = { generation, info };
       voiceBusyRef.current = true;
       setVoiceBusy(true);
       setVoiceError(null);
+      // Mutual call: joining a DM with the person already ringing us
+      // answers it, so the incoming prompt goes away.
+      if (info.scope === 'dm' && incomingCallRef.current?.from.userId === info.target.userId) {
+        updateIncoming(null);
+      }
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
+        // Refresh stale ICE/TURN config alongside the mic prompt, but never
+        // let a slow config fetch hold the join hostage.
+        const configRefresh = Promise.race([
+          refreshVoiceConfig(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 4_000)),
+        ]);
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: false,
         });
+        await configRefresh;
+        // Left (or a newer join started) while waiting: release the mic.
+        if (callGenerationRef.current !== generation) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         localStreamRef.current = stream;
         voiceOnRef.current = true;
         mutedRef.current = false;
@@ -599,9 +809,22 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         activeCallRef.current = info;
         setActiveCall(info);
         setVoiceOn(true);
-        send({ type: 'voice.join', ...payload });
+        for (const track of stream.getAudioTracks()) {
+          track.onended = () => {
+            if (localStreamRef.current !== stream) return;
+            stopVoice();
+            setVoiceError('Your microphone stopped. Check the device and join again.');
+          };
+        }
+        if (!send({ type: 'voice.join', ...payload })) {
+          stopVoice();
+          setVoiceError('Could not join the call. Check your connection and try again.');
+          return;
+        }
+        armPendingJoin(generation, info);
         startSpeakingDetection(stream);
       } catch (error) {
+        if (callGenerationRef.current !== generation) return;
         const name = error instanceof DOMException ? error.name : '';
         if (name === 'NotAllowedError' || name === 'SecurityError') {
           setVoiceError('Microphone access was blocked. Allow it in your browser and try again.');
@@ -613,11 +836,15 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         activeCallRef.current = null;
         setActiveCall(null);
       } finally {
-        voiceBusyRef.current = false;
-        setVoiceBusy(false);
+        if (joinAttemptRef.current?.generation === generation) joinAttemptRef.current = null;
+        // A stale attempt must not clear the busy flag a newer join owns.
+        if (callGenerationRef.current === generation) {
+          voiceBusyRef.current = false;
+          setVoiceBusy(false);
+        }
       }
     },
-    [send, startSpeakingDetection, stopVoice],
+    [armPendingJoin, refreshVoiceConfig, send, startSpeakingDetection, stopVoice, updateIncoming],
   );
 
   const startVoice = useCallback(async () => {
@@ -653,14 +880,23 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     send({ type: 'call.decline', fromUserId: incoming.from.userId });
   }, [send, updateIncoming]);
 
+  // Deafen implies mute. Unmuting while deafened clears both (Discord-style);
+  // undeafening alone leaves the mic muted until an explicit unmute.
   const toggleMute = useCallback(() => {
     const stream = localStreamRef.current;
     if (!stream) return;
-    const nextMuted = !mutedRef.current;
-    mutedRef.current = nextMuted;
+    if (deafenedRef.current) {
+      deafenedRef.current = false;
+      setDeafened(false);
+      mutedRef.current = false;
+      setMuted(false);
+    } else {
+      const nextMuted = !mutedRef.current;
+      mutedRef.current = nextMuted;
+      setMuted(nextMuted);
+      if (nextMuted) publishSpeaking(false);
+    }
     applyTrackState();
-    setMuted(nextMuted);
-    if (nextMuted) publishSpeaking(false);
   }, [applyTrackState, publishSpeaking]);
 
   // Deafen turns off your mic and silences everyone else in the call.
@@ -669,9 +905,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     if (!stream) return;
     const nextDeafened = !deafenedRef.current;
     deafenedRef.current = nextDeafened;
-    applyTrackState();
     setDeafened(nextDeafened);
-    if (nextDeafened) publishSpeaking(false);
+    if (nextDeafened) {
+      mutedRef.current = true;
+      setMuted(true);
+      publishSpeaking(false);
+    }
+    applyTrackState();
   }, [applyTrackState, publishSpeaking]);
 
   const handleMessage = useCallback(
@@ -707,6 +947,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         }
 
         case 'voice.joined': {
+          clearPendingJoin();
+          setVoiceError(null);
           const list = Array.isArray(msg.peers) ? msg.peers : [];
           const initialPeers: PeerInfo[] = list
             .map(peerFrom)
@@ -727,6 +969,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           });
           const call = activeCallRef.current;
           if (call?.scope === 'dm') {
+            if (incomingCallRef.current?.from.userId === call.target.userId) updateIncoming(null);
             if (initialPeers.some((peer) => peer.userId === call.target.userId)) clearRingTimer();
             else startRingTimer(call.target);
           }
@@ -737,7 +980,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           const peer = peerFrom(msg.peer);
           if (!peer) break;
           const call = activeCallRef.current;
-          if (call?.scope === 'dm' && call.target.userId === peer.userId) clearRingTimer();
+          if (call?.scope === 'dm' && call.target.userId === peer.userId) {
+            clearRingTimer();
+            if (incomingCallRef.current?.from.userId === peer.userId) updateIncoming(null);
+          }
           if (voiceOnRef.current) void makeOffer(peer);
           break;
         }
@@ -748,8 +994,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           closePeer(peerId);
           const call = activeCallRef.current;
           if (call?.scope === 'dm' && call.target.userId === peerId && voiceOnRef.current) {
-            setVoiceError(`${call.target.displayName} left the call.`);
             stopVoice();
+            setVoiceError(`${call.target.displayName} left the call.`);
           }
           break;
         }
@@ -768,17 +1014,36 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
         case 'call.incoming': {
           const from = peerFrom(msg.from);
-          if (from) updateIncoming({ callKey: String(msg.callKey ?? ''), from });
+          if (!from) break;
+          const call = activeCallRef.current;
+          if (call?.scope === 'dm' && call.target.userId === from.userId && voiceOnRef.current) {
+            // Already in (or joining) a DM call with the caller: mutual call.
+            if (incomingCallRef.current?.from.userId === from.userId) updateIncoming(null);
+            break;
+          }
+          const existing = incomingCallRef.current;
+          if (existing && existing.from.userId !== from.userId) {
+            // Already ringing: decline the newcomer, keep the first call.
+            send({ type: 'call.decline', fromUserId: from.userId });
+            break;
+          }
+          updateIncoming({ callKey: String(msg.callKey ?? ''), from });
           break;
         }
 
         case 'call.cancelled': {
+          const fromUserId = Number(msg.fromUserId);
           const incoming = incomingCallRef.current;
           if (
             incoming &&
-            (incoming.callKey === msg.callKey || incoming.from.userId === Number(msg.fromUserId))
+            (incoming.callKey === msg.callKey || incoming.from.userId === fromUserId)
           ) {
             updateIncoming(null);
+          }
+          const call = activeCallRef.current;
+          if (call?.scope === 'dm' && call.target.userId === fromUserId && voiceOnRef.current) {
+            stopVoice();
+            setVoiceError(`${call.target.displayName} ended the call.`);
           }
           break;
         }
@@ -788,8 +1053,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           const byUserId = Number(msg.byUserId);
           if (call?.scope === 'dm' && call.target.userId === byUserId) {
             clearRingTimer();
-            setVoiceError(`${call.target.displayName} declined the call.`);
             stopVoice();
+            setVoiceError(`${call.target.displayName} declined the call.`);
           }
           break;
         }
@@ -802,6 +1067,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           const sdp = msg.sdp as RTCSessionDescriptionInit;
           void (async () => {
             try {
+              const collision =
+                makingOfferRef.current.get(from.userId) === true ||
+                pc.signalingState === 'have-local-offer';
+              if (collision) {
+                const polite = userId != null && userId < from.userId;
+                if (!polite) return; // Impolite peer: our offer wins, ignore theirs.
+                try {
+                  await pc.setLocalDescription({ type: 'rollback' });
+                } catch {
+                  // Rollback unsupported: fall through and let setRemote try.
+                }
+              }
               await pc.setRemoteDescription(sdp);
               await flushIce(from.userId, pc);
               const answer = await pc.createAnswer();
@@ -822,6 +1099,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           const sdp = msg.sdp as RTCSessionDescriptionInit;
           void (async () => {
             try {
+              if (pc.signalingState !== 'have-local-offer') return;
               await pc.setRemoteDescription(sdp);
               await flushIce(from.userId, pc);
             } catch {
@@ -889,8 +1167,41 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           break;
         }
 
+        case 'room.removed': {
+          const removedRoomId = Number(msg.roomId);
+          const call = activeCallRef.current;
+          const attempt = joinAttemptRef.current?.info ?? pendingJoinRef.current?.info;
+          if (
+            (call?.scope === 'room' && call.roomId === removedRoomId) ||
+            (attempt?.scope === 'room' && attempt.roomId === removedRoomId)
+          ) {
+            stopVoice();
+          }
+          if (removedRoomId === activeRoomIntentRef.current) {
+            activeRoomIntentRef.current = null;
+            activeRoomRef.current = null;
+            setActiveRoom(null);
+            setSocketError(
+              typeof msg.reason === 'string' && msg.reason
+                ? msg.reason
+                : 'You were removed from this room.',
+            );
+          }
+          break;
+        }
+
         case 'room.deleted': {
-          if (Number(msg.roomId) === activeRoomIntentRef.current) {
+          const deletedRoomId = Number(msg.roomId);
+          const call = activeCallRef.current;
+          const attempt = joinAttemptRef.current?.info ?? pendingJoinRef.current?.info;
+          if (
+            (call?.scope === 'room' && call.roomId === deletedRoomId) ||
+            (attempt?.scope === 'room' && attempt.roomId === deletedRoomId)
+          ) {
+            stopVoice();
+          }
+          if (deletedRoomId === activeRoomIntentRef.current) {
+            activeRoomIntentRef.current = null;
             activeRoomRef.current = null;
             setActiveRoom(null);
             setSocketError('This room was deleted by its owner.');
@@ -899,7 +1210,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         }
 
         case 'error': {
-          if (typeof msg.message === 'string') setSocketError(msg.message);
+          if (typeof msg.message !== 'string') break;
+          if (pendingJoinRef.current) {
+            stopVoice();
+            setVoiceError(msg.message);
+          } else {
+            setSocketError(msg.message);
+          }
           break;
         }
 
@@ -909,6 +1226,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     },
     [
       userId,
+      clearPendingJoin,
       clearRingTimer,
       closePeer,
       ensurePeer,
@@ -948,16 +1266,15 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         const call = activeCallRef.current;
         if (voiceOnRef.current && call) {
           if (!localStreamRef.current) {
-            voiceOnRef.current = false;
-            activeCallRef.current = null;
-            setVoiceOn(false);
-            setActiveCall(null);
+            teardownMedia();
           } else if (call.scope === 'room') {
             socket.send(JSON.stringify({ type: 'voice.join', scope: 'room', roomId: call.roomId }));
+            armPendingJoin(callGenerationRef.current, call);
           } else {
             socket.send(
               JSON.stringify({ type: 'voice.join', scope: 'dm', toUserId: call.target.userId }),
             );
+            armPendingJoin(callGenerationRef.current, call);
           }
         }
       };
@@ -974,29 +1291,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       socket.onclose = (event) => {
         if (disposed) return;
         wsRef.current = null;
-        cleanupAllPeers();
-        clearRingTimer();
         updateIncoming(null);
 
-        if (event.code === 4000) {
-          setConnection('replaced');
-          voiceOnRef.current = false;
-          voiceBusyRef.current = false;
-          activeCallRef.current = null;
-          setVoiceOn(false);
-          setVoiceBusy(false);
-          setActiveCall(null);
-          setMuted(false);
-          mutedRef.current = false;
-          setDeafened(false);
-          deafenedRef.current = false;
-          stopSpeakingDetection();
-          const stream = localStreamRef.current;
-          localStreamRef.current = null;
-          if (stream) stream.getTracks().forEach((track) => track.stop());
+        // Replaced by another tab (4000) or suspended (4003): terminal.
+        // Tear all media down (screen included) and never reconnect.
+        if (event.code === 4000 || event.code === 4003) {
+          setConnection(event.code === 4000 ? 'replaced' : 'suspended');
+          teardownMedia();
           return;
         }
 
+        cleanupAllPeers();
+        clearRingTimer();
         setConnection('offline');
         const delay = Math.min(8000, 600 * 2 ** reconnectAttemptRef.current);
         reconnectAttemptRef.current += 1;
@@ -1019,32 +1325,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         socket.close();
       }
       wsRef.current = null;
-      cleanupAllPeers();
-      clearRingTimer();
       updateIncoming(null);
-      const stream = localStreamRef.current;
-      localStreamRef.current = null;
-      if (stream) stream.getTracks().forEach((track) => track.stop());
-      stopSpeakingDetection();
-      voiceOnRef.current = false;
-      voiceBusyRef.current = false;
-      activeCallRef.current = null;
+      teardownMedia();
     };
-  }, [
-    userId,
-    handleMessage,
-    cleanupAllPeers,
-    clearRingTimer,
-    updateIncoming,
-    stopSpeakingDetection,
-  ]);
+  }, [userId, handleMessage, cleanupAllPeers, clearRingTimer, updateIncoming, teardownMedia, armPendingJoin]);
 
   const joinRoom = useCallback(
     (roomId: number) => {
+      const attempt = joinAttemptRef.current?.info ?? pendingJoinRef.current?.info;
       if (
         activeRoomIntentRef.current !== roomId &&
-        voiceOnRef.current &&
-        activeCallRef.current?.scope === 'room'
+        ((voiceOnRef.current && activeCallRef.current?.scope === 'room') ||
+          attempt?.scope === 'room')
       ) {
         stopVoice();
       }
@@ -1060,7 +1352,15 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   );
 
   const leaveRoom = useCallback(() => {
-    if (voiceOnRef.current && activeCallRef.current?.scope === 'room') stopVoice();
+    // Cancel a room call that is live, awaiting its ack, or still acquiring
+    // the mic — leaving must not let a pending join go live afterwards.
+    const attempt = joinAttemptRef.current?.info ?? pendingJoinRef.current?.info;
+    if (
+      (voiceOnRef.current && activeCallRef.current?.scope === 'room') ||
+      attempt?.scope === 'room'
+    ) {
+      stopVoice();
+    }
     activeRoomIntentRef.current = null;
     activeRoomRef.current = null;
     setActiveRoom(null);

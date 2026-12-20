@@ -1096,6 +1096,7 @@ app.post('/api/blocks', requireAuth, (req, res) => {
   }
   if (!store.getUserById(targetId)) return res.status(404).json({ error: 'That person no longer has an account.' });
   store.blockUser(req.user.id, targetId);
+  endDmCallBetween(req.user.id, targetId);
   broadcastPresence();
   return res.json({ ok: true });
 });
@@ -2211,6 +2212,24 @@ function leaveCall(client) {
   }
 
   if (presence.size === 0) callPresence.delete(key);
+}
+
+/**
+ * Blocking someone ends any DM call or ring between the two people, on
+ * both sides: each is removed from the call and told it was cancelled, so
+ * neither client keeps a live mic or a ringing prompt for the other.
+ */
+function endDmCallBetween(userId, otherId) {
+  const key = `dm:${Math.min(userId, otherId)}:${Math.max(userId, otherId)}`;
+  const mine = clientsByUser.get(userId);
+  const theirs = clientsByUser.get(otherId);
+  const wasInCall = mine?.callKey === key || theirs?.callKey === key;
+  if (!wasInCall) return;
+  if (mine?.callKey === key) leaveCall(mine);
+  if (theirs?.callKey === key) leaveCall(theirs);
+  if (mine) send(mine.ws, { type: 'call.cancelled', callKey: key, fromUserId: otherId });
+  if (theirs) send(theirs.ws, { type: 'call.cancelled', callKey: key, fromUserId: userId });
+  afterCallChange(mine ?? theirs);
 }
 
 function afterCallChange(client) {

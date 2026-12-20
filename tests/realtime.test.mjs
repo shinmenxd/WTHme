@@ -321,3 +321,62 @@ test('a running watch stays visible as away after the tab closes', async () => {
   assert.ok(away);
   wsA2.close();
 });
+
+test('blocking ends a DM call and a DM ring on both sides', async () => {
+  const eve = createClient(srv.base);
+  const frank = createClient(srv.base);
+  const grace = createClient(srv.base);
+  const eveId = (await eve.register('eve', 'Eve')).id;
+  const frankId = (await frank.register('frank', 'Frank')).id;
+  const graceId = (await grace.register('grace', 'Grace')).id;
+  const wsE = wsConnect(srv.base, eve.cookie);
+  const wsF = wsConnect(srv.base, frank.cookie);
+  const wsG = wsConnect(srv.base, grace.cookie);
+  await Promise.all([wsE.opened(), wsF.opened(), wsG.opened()]);
+  await Promise.all([wsE.waitFor('hello'), wsF.waitFor('hello'), wsG.waitFor('hello')]);
+
+  // Both in a DM call; Eve blocks Frank mid-call.
+  wsE.send({ type: 'voice.join', scope: 'dm', toUserId: frankId });
+  await wsE.waitFor('voice.joined');
+  await wsF.waitFor((msg) => msg.type === 'call.incoming' && msg.from.userId === eveId);
+  wsF.send({ type: 'voice.join', scope: 'dm', toUserId: eveId });
+  await wsF.waitFor('voice.joined');
+  await wsE.waitFor((msg) => msg.type === 'voice.peer-joined' && msg.peer.userId === frankId);
+
+  wsE.clear();
+  wsF.clear();
+  const blocked = await eve.post('/api/blocks', { userId: frankId });
+  assert.equal(blocked.status, 200);
+  // Frank is told Eve left / the call is cancelled; Eve is told too, so
+  // neither client keeps a live call with the other.
+  await wsF.waitFor(
+    (msg) =>
+      (msg.type === 'voice.peer-left' && msg.userId === eveId) ||
+      (msg.type === 'call.cancelled' && msg.fromUserId === eveId),
+  );
+  await wsE.waitFor((msg) => msg.type === 'call.cancelled' && msg.fromUserId === frankId);
+  // The call is really over server-side: signalling no longer relays, and
+  // neither side can rejoin a DM call with the other while blocked.
+  wsF.clear();
+  wsE.send({ type: 'rtc.offer', to: frankId, sdp: { type: 'offer', sdp: 'v=0' } });
+  await sleep(150);
+  assert.ok(!wsF.inbox.some((msg) => msg.type === 'rtc.offer'));
+  wsF.send({ type: 'voice.join', scope: 'dm', toUserId: eveId });
+  await wsF.waitFor((msg) => msg.type === 'error' && /cannot call/i.test(msg.message));
+
+  // Ringing case: Grace calls Eve, Eve blocks Grace before answering.
+  wsE.clear();
+  wsG.clear();
+  wsG.send({ type: 'voice.join', scope: 'dm', toUserId: eveId });
+  await wsG.waitFor('voice.joined');
+  await wsE.waitFor((msg) => msg.type === 'call.incoming' && msg.from.userId === graceId);
+  const blockedRing = await eve.post('/api/blocks', { userId: graceId });
+  assert.equal(blockedRing.status, 200);
+  // Grace's outgoing ring ends and Eve's incoming prompt is cancelled.
+  await wsG.waitFor((msg) => msg.type === 'call.cancelled' && msg.fromUserId === eveId);
+  await wsE.waitFor((msg) => msg.type === 'call.cancelled' && msg.fromUserId === graceId);
+
+  wsE.close();
+  wsF.close();
+  wsG.close();
+});
