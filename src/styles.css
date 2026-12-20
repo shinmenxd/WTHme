@@ -8427,4 +8427,4 @@ html.has-custom-bg .app-footer {
   transform: none !important;
   overflow: visible;
 }
-.brand-mark svg { display: block; width: 100%; height: 100%; }
+.brand-mark img { display: block; width: 100%; height: 100%; }
