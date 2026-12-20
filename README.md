@@ -39,10 +39,9 @@ Pick one file for your computer:
 
 | System | Download |
 | --- | --- |
-| Windows | `Wthme-*-win-x64-setup.exe` to install, or `Wthme-*-win-x64-portable.exe` to run without installing |
-| macOS (Apple Silicon) | `Wthme-*-mac-arm64.dmg` |
-| macOS (Intel) | `Wthme-*-mac-x64.dmg` |
-| Linux | `Wthme-*-linux-x86_64.AppImage`, or the `.deb` package for Ubuntu/Debian |
+| Windows | `Wthme-*-win-x64-setup.exe` |
+| macOS | `Wthme-*-mac-universal.dmg` (Apple Silicon and Intel) |
+| Linux | `Wthme-*-linux-x86_64.AppImage` |
 
 The desktop app contains the whole program — interface, server and database —
 so you do not need Node.js or a separate setup. Your account and study data
