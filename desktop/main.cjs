@@ -242,8 +242,17 @@ function trackersFolder() {
 }
 
 function showMainWindow() {
+  if (!app.isReady()) {
+    // A second instance can arrive before startup finishes; show the
+    // window once the app is ready instead of dropping the request.
+    void app.whenReady().then(() => showMainWindow());
+    return;
+  }
   if (!mainWindow || mainWindow.isDestroyed()) {
-    void loadApp();
+    loadApp().catch((error) => {
+      dialog.showErrorBox('Could not start Wthme', error instanceof Error ? error.message : String(error));
+      openSettings();
+    });
     return;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -259,7 +268,31 @@ function showMainWindow() {
 function createTray() {
   try {
     const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png'));
-    tray = new Tray(icon.resize({ width: 16, height: 16 }));
+    // A missing/corrupt icon file yields an empty image rather than
+    // throwing. Treat that as "no tray": otherwise closing the window
+    // would hide it with no visible way back.
+    if (icon.isEmpty()) {
+      tray = null;
+      return;
+    }
+    const trayIcon = icon.resize({ width: 16, height: 16 });
+    if (trayIcon.isEmpty()) {
+      tray = null;
+      return;
+    }
+    try {
+      // 32px @2x representation so the tray icon stays sharp on
+      // retina / scaled displays.
+      trayIcon.addRepresentation({
+        scaleFactor: 2,
+        width: 32,
+        height: 32,
+        buffer: icon.resize({ width: 32, height: 32 }).toPNG(),
+      });
+    } catch {
+      // The 16px icon alone is fine where representations unsupported.
+    }
+    tray = new Tray(trayIcon);
   } catch {
     tray = null;
     return;
@@ -306,8 +339,8 @@ function buildMenu() {
           label: 'Open tracker helpers',
           click: () => void shell.openPath(trackersFolder()),
         },
-        { type: 'separator' },
-        { role: 'quit' },
+        // On macOS the app menu above already provides Quit.
+        ...(process.platform === 'darwin' ? [] : [{ type: 'separator' }, { role: 'quit' }]),
       ],
     },
     { role: 'editMenu' },
@@ -317,11 +350,32 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function loadApp() {
-  const url = await targetUrl();
-  if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
-  await mainWindow.loadURL(url);
-  mainWindow.show();
+let loadAppPromise = null;
+let loadAppSettingsKey = null;
+
+/**
+ * Load (or reload) the app in the main window. Concurrent calls with
+ * the same settings join the in-flight load instead of racing two
+ * navigations / two local servers; a call after the settings changed
+ * queues one fresh load once the current one settles.
+ */
+function loadApp() {
+  const settingsKey = JSON.stringify(readSettings());
+  if (loadAppPromise) {
+    if (loadAppSettingsKey === settingsKey) return loadAppPromise;
+    return loadAppPromise.catch(() => {}).then(() => loadApp());
+  }
+  loadAppSettingsKey = settingsKey;
+  loadAppPromise = (async () => {
+    const url = await targetUrl();
+    if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+    await mainWindow.loadURL(url);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
+  })().finally(() => {
+    loadAppPromise = null;
+    loadAppSettingsKey = null;
+  });
+  return loadAppPromise;
 }
 
 ipcMain.handle('desktop:get-settings', () => readSettings());
@@ -346,11 +400,9 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    // Recreate the window too, not just focus an existing one: the
+    // first instance may be sitting windowless in the tray.
+    showMainWindow();
   });
 
   app.whenReady().then(async () => {
@@ -373,15 +425,19 @@ if (!gotLock) {
     buildMenu();
     createTray();
     startAutoUpdater();
+    // macOS dock click: restore the hidden/minimized window, or
+    // recreate it if it was closed. Registered before the first load
+    // so a dock click during startup joins that load instead of
+    // being missed.
+    app.on('activate', () => {
+      showMainWindow();
+    });
     try {
       await loadApp();
     } catch (error) {
       dialog.showErrorBox('Could not start Wthme', error instanceof Error ? error.message : String(error));
       openSettings();
     }
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) void loadApp();
-    });
   });
 
   app.on('window-all-closed', () => {

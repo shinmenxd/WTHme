@@ -1,4 +1,5 @@
 let audioContext: AudioContext | null = null;
+let masterGain: GainNode | null = null;
 let soundsEnabled = true;
 let specialFocusMute = false;
 
@@ -12,25 +13,61 @@ export function setSoundsEnabled(enabled: boolean): void {
   soundsEnabled = enabled;
 }
 
-function getContext(): AudioContext | null {
+function ensureContext(): AudioContext | null {
   try {
-    const AudioCtor = window.AudioContext;
-    if (!AudioCtor) return null;
-    if (!audioContext) audioContext = new AudioCtor();
-    if (audioContext.state === 'suspended') void audioContext.resume();
+    if (audioContext && audioContext.state === 'closed') {
+      audioContext = null;
+      masterGain = null;
+    }
+    if (!audioContext) {
+      const AudioCtor =
+        window.AudioContext ??
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) return null;
+      audioContext = new AudioCtor();
+      // One shared master gain bounds the level when chimes overlap.
+      masterGain = audioContext.createGain();
+      masterGain.gain.value = 0.9;
+      masterGain.connect(audioContext.destination);
+    }
     return audioContext;
   } catch {
     return null;
   }
 }
 
+function attemptResume(ctx: AudioContext): void {
+  // 'interrupted' is the iOS Safari state (e.g. after a phone call).
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+    void ctx.resume().catch(() => {});
+  }
+}
+
+function getContext(): AudioContext | null {
+  const ctx = ensureContext();
+  if (ctx) attemptResume(ctx);
+  return ctx;
+}
+
 /**
  * Create/resume the shared AudioContext from a user gesture so later
  * chimes (including ones triggered by room members) are not blocked
- * by the browser autoplay policy.
+ * by the browser autoplay policy. Resolves true once the context is
+ * confirmed running, so callers can keep their gesture listeners
+ * attached until then.
  */
-export function unlockAudio(): void {
-  getContext();
+export async function unlockAudio(): Promise<boolean> {
+  const ctx = ensureContext();
+  if (!ctx) return false;
+  if (ctx.state === 'running') return true;
+  try {
+    await ctx.resume();
+  } catch {
+    return false;
+  }
+  // Re-read after the await; TS narrowing still thinks it cannot be
+  // 'running' here because of the early return above.
+  return (ctx.state as AudioContextState) === 'running';
 }
 
 type Note = { frequency: number; at: number; gain: number; decay: number };
@@ -39,6 +76,11 @@ function playNotes(notes: Note[]): void {
   if (!soundsEnabled || specialFocusMute) return;
   const ctx = getContext();
   if (!ctx) return;
+  // Drop the chime instead of scheduling it on a suspended/interrupted
+  // context: scheduled notes would otherwise all burst out at once on
+  // the next user gesture that resumes audio. getContext() has already
+  // attempted a resume, so the next chime should play normally.
+  if (ctx.state !== 'running') return;
   try {
     const start = ctx.currentTime;
     for (const note of notes) {
@@ -51,7 +93,11 @@ function playNotes(notes: Note[]): void {
       gain.gain.exponentialRampToValueAtTime(note.gain, noteStart + 0.03);
       gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + note.decay);
       oscillator.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterGain ?? ctx.destination);
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      };
       oscillator.start(noteStart);
       oscillator.stop(noteStart + note.decay + 0.1);
     }

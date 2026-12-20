@@ -164,7 +164,15 @@ const KNOWN_DOMAINS: Record<string, string> = {
   capcut: 'capcut.com',
 };
 
-const DOMAIN_PATTERN = /^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:[/?#].*)?$/i;
+// Require an alphabetic TLD so version-like names ("Python3.11") are not
+// mistaken for domains.
+const DOMAIN_PATTERN = /^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?:[/?#].*)?$/i;
+
+const MAX_KNOWN_LENGTH = Math.max(...Object.keys(KNOWN_DOMAINS).map((known) => known.length));
+
+function faviconUrl(domain: string): string {
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+}
 
 export function normalizeAppName(name: string): string {
   return name
@@ -175,27 +183,62 @@ export function normalizeAppName(name: string): string {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+/**
+ * Split a tracked name into lowercase word tokens, breaking on
+ * punctuation, camelCase and letter/digit boundaries:
+ * "PlayGTAV" -> ["play", "gtav"], "VALORANT-Win64-Shipping" ->
+ * ["valorant", "win", "64", "shipping"], "GTA V (Steam)" ->
+ * ["gta", "v", "steam"].
+ */
+function tokenizeAppName(name: string): string[] {
+  return name
+    .trim()
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.exe$/i, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([a-zA-Z])([0-9])/g, '$1 $2')
+    .replace(/([0-9])([a-zA-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
 /** Favicon URL for a tracked name, or null when no logo is known. */
 export function appIconUrl(name: string): string | null {
   const trimmed = name.trim();
   if (!trimmed) return null;
 
-  const domainMatch = trimmed.match(DOMAIN_PATTERN);
-  if (domainMatch && !trimmed.includes(' ') && !/\.exe$/i.test(trimmed)) {
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domainMatch[1])}&sz=64`;
-  }
-
+  // Known apps first, so "Node.js" resolves to nodejs.org instead of
+  // being read as the domain node.js.
   const key = normalizeAppName(trimmed);
   const domain = KNOWN_DOMAINS[key];
-  if (domain) {
-    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+  if (domain) return faviconUrl(domain);
+
+  const domainMatch = trimmed.match(DOMAIN_PATTERN);
+  if (domainMatch && !trimmed.includes(' ') && !/\.exe$/i.test(trimmed)) {
+    return faviconUrl(domainMatch[1]);
   }
 
-  // Loose match: "GTA V (Steam)", "Valorant - Riot", "Code - OSS" etc.
-  for (const [known, knownDomain] of Object.entries(KNOWN_DOMAINS)) {
-    if (known.length >= 4 && key.includes(known)) {
-      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(knownDomain)}&sz=64`;
+  // Loose match on whole words only: "GTA V (Steam)", "Valorant - Riot",
+  // "Code - OSS" match, but a known name buried inside a longer word
+  // does not ("Knowledge" is not Edge, "Wordle" is not Word,
+  // "Codecademy" is not VS Code, "Meetup" is not Meet). Consecutive
+  // words may join ("grand theft auto v" -> "grandtheftautov"). The
+  // earliest match wins, longest first at that position, so the app
+  // named first beats a platform mentioned later ("GTA V (Steam)").
+  const tokens = tokenizeAppName(trimmed);
+  for (let start = 0; start < tokens.length; start += 1) {
+    let joined = '';
+    let best: string | null = null;
+    for (let end = start; end < tokens.length; end += 1) {
+      joined += tokens[end];
+      if (joined.length > MAX_KNOWN_LENGTH) break;
+      // Length 3 keeps OBS/VLC/GTA/CS2 working ("OBS Studio"); the
+      // one shorter key, "x", only matches as the whole name above.
+      if (joined.length >= 3 && KNOWN_DOMAINS[joined]) best = KNOWN_DOMAINS[joined];
     }
+    if (best) return faviconUrl(best);
   }
   return null;
 }
@@ -205,7 +248,7 @@ const TILE_COLORS = ['#606c38', '#c66b3d', '#4a6c86', '#7a5c8f', '#a34a5e', '#3e
 /** Stable tile color + initial for the no-logo fallback. */
 export function appTile(name: string): { letter: string; color: string } {
   const clean = name.trim().replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
-  const letter = (clean.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase();
+  const letter = (clean.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toUpperCase();
   let hash = 0;
   for (let i = 0; i < clean.length; i += 1) hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
   return { letter, color: TILE_COLORS[hash % TILE_COLORS.length] };
