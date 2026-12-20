@@ -68,7 +68,9 @@ or connects the desktop app to it from **Server settings**. See
 
 ## What is inside
 
-![The focus page: Pomodoro timer, a running stopwatch, tasks and today's stats](docs/images/focus.webp)
+<p align="center">
+  <img src="docs/images/focus.png" alt="Wthme focus page in dark theme: Pomodoro timer, Special Focus Mode, today's stats, and study rooms" width="100%" />
+</p>
 
 ### Focus timer, stopwatch and tasks
 
@@ -94,7 +96,9 @@ or connects the desktop app to it from **Server settings**. See
 
 ### Study rooms
 
-![A study room: live presence showing who is tracking what, room chat and a typing indicator](docs/images/room.webp)
+<p align="center">
+  <img src="docs/images/room.png" alt="Wthme study room in dark theme: live voice call stage, shared room timer, and room controls" width="100%" />
+</p>
 
 - Public rooms anyone can join, and private rooms that need an invite link.
 - Live presence: who is in the room and what each person is running right
@@ -106,6 +110,10 @@ or connects the desktop app to it from **Server settings**. See
 - Member roles, invite links with expiry and use limits, remove/ban controls,
   and ownership transfer.
 
+<p align="center">
+  <img src="docs/images/friends.png" alt="Wthme Friends page in dark theme: unique @username handle, Add Friend form, and Friend List" width="100%" />
+</p>
+
 ### Friends, chat, voice calls and screen sharing
 
 - **Friends & unique handles:** Every account has a unique `@username` handle (Discord-style). Add friends by handle, accept or decline requests, see live online/focusing status, and jump straight into a DM.
@@ -115,7 +123,9 @@ or connects the desktop app to it from **Server settings**. See
 
 ### Learning log
 
-![The learning log: entries with app and website logos, time-by-tool bars and weekly charts](docs/images/learning.webp)
+<p align="center">
+  <img src="docs/images/learning.png" alt="Wthme learning log in dark theme: weekly totals, log form, public stats link, and CV summary" width="100%" />
+</p>
 
 - Log time against tools, websites, courses, books, games and topics, with a
   short note on what you learned. Entries carry the app, game or website
@@ -151,7 +161,9 @@ entries, even if a helper is still running.
 
 ### Appearance
 
-![Settings: background picture picker, privacy switches and account options](docs/images/settings.webp)
+<p align="center">
+  <img src="docs/images/settings.png" alt="Wthme profile and settings dialog in dark theme" width="100%" />
+</p>
 
 - Light and dark mode, saved in the browser.
 - Your own **background picture**: pick a photo in settings and the whole
@@ -159,7 +171,9 @@ entries, even if a helper is still running.
   blur the picture behind them, in both light and dark mode. The picture is
   stored on your device only and is never uploaded.
 
-![Glass mode: the focus page as translucent panels over a custom background picture](docs/images/glass.webp)
+<p align="center">
+  <img src="docs/images/glass.webp" alt="Glass mode: the focus page as translucent panels over a custom background picture" width="100%" />
+</p>
 
 ### Accounts and privacy
 
