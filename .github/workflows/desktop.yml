@@ -57,7 +57,7 @@ jobs:
 
           **Already have it?** Quit the version you are running and install the new one above — your account, tasks, and learning log all carry over.
           EOF
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: desktop-builds
           merge-multiple: true
