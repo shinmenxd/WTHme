@@ -14,8 +14,11 @@
 param(
   [string]$Server = '',
   [string]$Token = '',
+  [ValidateRange(5, 86400)]
   [int]$FlushSeconds = 30,
+  [ValidateRange(1, 86400)]
   [int]$PollSeconds = 2,
+  [ValidateRange(10, 86400)]
   [int]$IdleSeconds = 120,
   [int]$RunSeconds = 0,
   [switch]$NoPrompt,
@@ -100,6 +103,7 @@ $excluded = New-Object System.Collections.Generic.HashSet[string]
 function Add-Excluded([string]$raw) {
   foreach ($part in ($raw -split '[,\r\n]+')) {
     $clean = $part.Trim().ToLowerInvariant()
+    if ($clean.EndsWith('.exe')) { $clean = $clean.Substring(0, $clean.Length - 4) }
     if ($clean -and -not $clean.StartsWith('#')) { [void]$excluded.Add($clean) }
   }
 }
@@ -107,6 +111,23 @@ if ($ExcludedApps) { Add-Excluded $ExcludedApps }
 if ($config -and $config.excludeApps) { Add-Excluded ([string]::Join(',', @($config.excludeApps))) }
 if (Test-Path $ExcludeFile) {
   try { Add-Excluded (Get-Content -Path $ExcludeFile -Raw -Encoding UTF8) } catch {}
+}
+
+function Test-TrackerServerUrl([string]$url) {
+  [Uri]$uri = $null
+  if (-not [Uri]::TryCreate($url, [UriKind]::Absolute, [ref]$uri) -or
+      ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
+    Write-Host 'The Wthme address must start with http:// or https:// (for example http://127.0.0.1:8787).' -ForegroundColor Red
+    return $false
+  }
+  if ($uri.AbsolutePath -and $uri.AbsolutePath -ne '/') {
+    Write-Host "Warning: the address has a path ($($uri.AbsolutePath)). The tracker sends to $url/api/tracker/activity - usually the address is just the site root." -ForegroundColor Yellow
+  }
+  $localHosts = @('localhost', '127.0.0.1', '::1', '[::1]')
+  if ($uri.Scheme -eq 'http' -and $localHosts -notcontains $uri.Host.ToLowerInvariant()) {
+    Write-Host 'Warning: http:// to a non-local address sends your tracker token unencrypted. Use https:// if the site supports it.' -ForegroundColor Yellow
+  }
+  return $true
 }
 
 if (-not $SimulateFile -and -not $DryRun) {
@@ -117,10 +138,11 @@ if (-not $SimulateFile -and -not $DryRun) {
     }
     Write-Host ''
     Write-Host 'Wthme PC tracker needs your tracker token.' -ForegroundColor Cyan
-    Write-Host 'Open Wthme -> Learning. In the tracker card, click "Copy token".'
+    Write-Host 'Open Wthme -> Learning, allow auto-tracking, then in the tracker card click "Copy token".'
     Write-Host ''
     $ServerInput = Read-Host "Wthme server address [$Server]"
     if ($ServerInput.Trim()) { $Server = $ServerInput.Trim().TrimEnd('/') }
+    if (-not (Test-TrackerServerUrl $Server)) { exit 1 }
     $Token = (Read-Host 'Paste tracker token').Trim()
     if ($Token.Length -lt 16) {
       Write-Host 'That token is too short. Nothing was saved.' -ForegroundColor Red
@@ -222,16 +244,21 @@ $AppMap = @{
   'illustrator'       = 'Adobe Illustrator'
   'calc'              = 'Calculator'
   'mspaint'           = 'Paint'
+  'cursor'            = 'Cursor'
+  'anki'              = 'Anki'
+  'obsidian'          = 'Obsidian'
 }
 
 # Process name (lower case, without .exe) -> game name.
-# Games classify as Kind "game" so they show up as e.g. "GTA 5 — Gaming — 5 hours".
+# Games classify as Kind "game" so they show up as e.g. "GTA 5 - Gaming - 5 hours".
 $GameMap = @{
   'gta5'              = 'GTA 5'
   'playgtav'          = 'GTA 5'
   'gtav'              = 'GTA 5'
+  'gta5_enhanced'     = 'GTA 5'
   'rdr2'              = 'Red Dead Redemption 2'
   'minecraft'         = 'Minecraft'
+  'minecraft.windows' = 'Minecraft'
   'minecraftlauncher' = 'Minecraft'
   'javaw'             = 'Minecraft'
   'cs2'               = 'Counter-Strike 2'
@@ -239,6 +266,8 @@ $GameMap = @{
   'valorant'          = 'Valorant'
   'valorant-win64-shipping' = 'Valorant'
   'fortniteclient-win64-shipping' = 'Fortnite'
+  'r5apex'            = 'Apex Legends'
+  'tslgame'           = 'PUBG'
   'eldenring'         = 'Elden Ring'
   'dota2'             = 'Dota 2'
   'league of legends' = 'League of Legends'
@@ -269,7 +298,7 @@ $GameMap = @{
 }
 
 $SkipTitlePattern = '^(Program Manager|Windows Input Experience|Search|SearchHost|Start|Task Switching|Lock screen|Wthme PC tracker.*)$'
-$BrowserSuffixPattern = '\s[-—]\s(Google Chrome|Microsoft Edge|Mozilla Firefox|Firefox|Brave|Opera|Vivaldi|Arc)( and \d+ more pages?)?$'
+$BrowserSuffixPattern = '\s[-\u2014]\s(Google Chrome|Microsoft Edge|Mozilla Firefox|Firefox|Brave|Opera|Vivaldi|Arc)( and \d+ more pages?)?$'
 
 function Test-Excluded([string]$procName) {
   if (-not $procName) { return $false }
@@ -333,10 +362,15 @@ function Get-WindowInfo {
     if (Test-Excluded $procName) { return $null }
 
     $title = ([WthmeWin]::WindowTitle($hwnd)).Trim()
-    if (-not $title) { return $null }
-    if ($title -match $SkipTitlePattern) { return $null }
-    # Skip the Wthme site in a browser so its own time is not logged.
-    if ($title -match 'focus together' -or $title -match '^Wthme\s[-—]') { return $null }
+    if ($title) {
+      if ($title -match $SkipTitlePattern) { return $null }
+      # Skip the Wthme site in a browser so its own time is not logged.
+      if ($title -match 'focus together' -or $title -match '^Wthme\s[-\u2014]') { return $null }
+    } elseif (-not ($GameMap.ContainsKey($procName) -or $AppMap.ContainsKey($procName) -or $BrowserMap.ContainsKey($procName))) {
+      # A blank title still counts for a mapped game/app/browser (some games
+      # have no title), but an unknown process with no title is not logged.
+      return $null
+    }
 
     # Read the window title only when titles are allowed (privacy).
     $useTitles = [bool]$CollectTitles
@@ -352,6 +386,7 @@ function Get-WindowInfo {
 
 $pending = @{}
 $tokenSafe = $Token
+$script:ConsentOffWarned = $false
 
 function New-EntryId {
   return [guid]::NewGuid().ToString()
@@ -461,26 +496,64 @@ function Send-Pending {
     return @{ saved = 0; skipped = 0; sent = 0; dryRunEntries = $wire }
   }
 
-  try {
-    $body = @{ entries = @($wire) } | ConvertTo-Json -Depth 5 -Compress
-    $headers = @{ Authorization = "Bearer $tokenSafe" }
-    # Windows PowerShell 5.1 needs TLS 1.2 for https servers.
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-    $result = Invoke-RestMethod -Uri "$Server/api/tracker/activity" -Method Post -ContentType 'application/json' -Headers $headers -Body $body -TimeoutSec 20
-    foreach ($entry in $entries) { $store.Remove($entry._key) }
+  # Windows PowerShell 5.1 needs TLS 1.2 for https servers.
+  try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+  $headers = @{ Authorization = "Bearer $tokenSafe" }
+  $totalSaved = 0
+  $totalSent = 0
+  $consentOff = $false
+
+  # Send in chunks of 100: the server only accepts the first 100 entries of
+  # a request, so a bigger queue must not be sent (and deleted) in one go.
+  # Only chunks the server acknowledged are removed from the queue.
+  for ($offset = 0; $offset -lt $entries.Count; $offset += 100) {
+    $lastIndex = [Math]::Min($offset + 99, $entries.Count - 1)
+    $chunkEntries = @($entries[$offset..$lastIndex])
+    $chunkWire = @($wire[$offset..$lastIndex])
+    try {
+      $body = @{ entries = @($chunkWire) } | ConvertTo-Json -Depth 5 -Compress
+      $result = Invoke-RestMethod -Uri "$Server/api/tracker/activity" -Method Post -ContentType 'application/json' -Headers $headers -Body $body -TimeoutSec 20
+      # A captive portal or wrong address can answer 200 with an HTML page.
+      # Only a reply with a numeric "saved" count acknowledges the entries.
+      $savedValue = $null
+      if ($null -ne $result -and $result -isnot [string]) { $savedValue = $result.saved }
+      if ($savedValue -isnot [int] -and $savedValue -isnot [long] -and
+          $savedValue -isnot [double] -and $savedValue -isnot [decimal]) {
+        throw 'Unexpected reply from the server (no saved count); check the Wthme address'
+      }
+    } catch {
+      # Keep the unacknowledged entries (with their ids) and retry later.
+      # Ids stop duplicate entries for anything the server did save.
+      Save-Queue -store $store
+      $stamp = Get-Date -Format 'HH:mm:ss'
+      Write-Host "[$stamp] Could not send: $($_.Exception.Message). Will try again." -ForegroundColor Yellow
+      return @{ saved = $totalSaved; skipped = 0; sent = $totalSent; error = $true }
+    }
+
+    foreach ($entry in $chunkEntries) { $store.Remove($entry._key) }
     Save-Queue -store $store
-    $stamp = Get-Date -Format 'HH:mm:ss'
-    $saved = 0
-    if ($null -ne $result.saved) { $saved = $result.saved }
-    Write-Host "[$stamp] Sent $($entries.Count) entries. Saved: $saved." -ForegroundColor Green
-    return @{ saved = [int]$saved; skipped = 0; sent = $entries.Count }
-  } catch {
-    # Keep the entries (with their ids) and retry later. Ids stop duplicate entries.
-    Save-Queue -store $store
-    $stamp = Get-Date -Format 'HH:mm:ss'
-    Write-Host "[$stamp] Could not send: $($_.Exception.Message). Will try again." -ForegroundColor Yellow
-    return @{ saved = 0; skipped = 0; sent = 0; error = $true }
+    $totalSaved += [int]$savedValue
+    $totalSent += $chunkEntries.Count
+
+    if ($result.autoTracking -eq $false) {
+      # Consent is off: the server dropped these entries on purpose, so they
+      # are deleted here too, but say so once instead of failing silently.
+      $consentOff = $true
+      if (-not $script:ConsentOffWarned) {
+        $script:ConsentOffWarned = $true
+        $stamp = Get-Date -Format 'HH:mm:ss'
+        Write-Host "[$stamp] Auto-tracking is off in Wthme, so this time is not recorded. Allow auto-tracking on the Learning page to record again." -ForegroundColor Yellow
+      }
+    } else {
+      $script:ConsentOffWarned = $false
+    }
   }
+
+  if (-not $consentOff) {
+    $stamp = Get-Date -Format 'HH:mm:ss'
+    Write-Host "[$stamp] Sent $totalSent entries. Saved: $totalSaved." -ForegroundColor Green
+  }
+  return @{ saved = $totalSaved; skipped = 0; sent = $totalSent }
 }
 
 function Test-Paused {
@@ -509,11 +582,14 @@ if ($SimulateFile) {
     if (-not $paused) { $paused = (Test-Paused) }
     $idleMs = 0
     if ($null -ne $event.idleMs) { $idleMs = [double]$event.idleMs }
-    if ($paused -or $idleMs -ge ($IdleSeconds * 1000)) { continue }
+    if ($paused) { continue }
     $useTitles = [bool]$CollectTitles
     if ($null -ne $event.collectTitles) { $useTitles = [bool]$event.collectTitles }
     $info = Resolve-Activity -ProcessName ([string]$event.process) -Title ([string]$event.title) -UseTitles $useTitles
     if ($null -eq $info) { continue }
+    # Gamepads do not reset the Windows idle timer, so a mapped game in
+    # front is never idle-paused.
+    if ($info.Kind -ne 'game' -and $idleMs -ge ($IdleSeconds * 1000)) { continue }
     $now = $base.AddSeconds($at)
     Add-Sample -info $info -delta $delta -now $now -store $store
     if ($event.flush -eq $true) {
@@ -561,8 +637,13 @@ while ($true) {
   $info = $null
   if (-not $paused) {
     try {
-      $idleMs = [WthmeWin]::IdleMilliseconds()
-      if ($idleMs -lt ($IdleSeconds * 1000)) { $info = Get-WindowInfo }
+      $info = Get-WindowInfo
+      if ($null -ne $info -and $info.Kind -ne 'game') {
+        # Gamepads do not reset the Windows idle timer, so a mapped game in
+        # front is never idle-paused; everything else pauses when idle.
+        $idleMs = [WthmeWin]::IdleMilliseconds()
+        if ($idleMs -ge ($IdleSeconds * 1000)) { $info = $null }
+      }
     } catch {
       $info = $null
     }

@@ -18,6 +18,7 @@ let active = null;
 /** Pending entries: Map<id, { id, site, title, seconds, startedAt }> */
 let pending = new Map();
 let pendingLoaded = false;
+let flushInFlight = false;
 
 async function getSettings() {
   const stored = await chrome.storage.local.get({
@@ -207,6 +208,18 @@ async function syncActiveTab() {
 }
 
 async function flush() {
+  // Alarm, focus, and idle events can all fire together; one send at a time
+  // keeps the same entries from being posted twice.
+  if (flushInFlight) return { sent: 0, saved: 0 };
+  flushInFlight = true;
+  try {
+    return await flushOnce();
+  } finally {
+    flushInFlight = false;
+  }
+}
+
+async function flushOnce() {
   await loadPending();
   collect();
   const settings = await getSettings();
@@ -242,6 +255,10 @@ async function flush() {
     }));
   if (snapshot.length === 0) return { sent: 0, saved: 0 };
 
+  // Give up after 15s instead of hanging on a dead server. AbortController
+  // is guarded for the test sandbox, which does not provide it.
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), 15000) : null;
   try {
     const response = await fetch(`${settings.serverUrl}/api/tracker/activity`, {
       method: 'POST',
@@ -250,9 +267,32 @@ async function flush() {
         Authorization: `Bearer ${settings.token}`,
       },
       body: JSON.stringify({ entries: snapshot.map((item) => item.entry) }),
+      signal: controller ? controller.signal : undefined,
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data?.error || `Server said ${response.status}`);
+    // A captive portal or wrong address can answer 200 with an HTML page.
+    // Only a reply with a numeric "saved" count acknowledges the entries.
+    if (typeof data?.saved !== 'number' || !Number.isFinite(data.saved)) {
+      throw new Error('Unexpected reply from the server (no saved count); check the Wthme address');
+    }
+
+    if (data.autoTracking === false) {
+      // Consent is off: the server dropped these entries on purpose, so
+      // they are deleted here too, but the status must say time is not
+      // being recorded instead of reporting a successful send.
+      for (const sent of snapshot) pending.delete(sent.id);
+      await savePending();
+      await chrome.storage.local.set({
+        lastStatus: {
+          ok: false,
+          at: new Date().toISOString(),
+          message:
+            'Auto-tracking is off in Wthme, so this time is not recorded. Allow auto-tracking on the Learning page to record again.',
+        },
+      });
+      return { sent: snapshot.length, saved: 0, autoTracking: false };
+    }
 
     for (const sent of snapshot) {
       const current = pending.get(sent.id);
@@ -289,10 +329,12 @@ async function flush() {
       lastStatus: {
         ok: false,
         at: new Date().toISOString(),
-        message: `Could not send: ${error?.message || 'server not reachable'}. Will retry.`,
+        message: `Could not send: ${error?.name === 'AbortError' ? 'server did not reply in time' : error?.message || 'server not reachable'}. Will retry.`,
       },
     });
     return { sent: 0, saved: 0, error: true };
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 }
 
@@ -387,5 +429,6 @@ globalThis.__wthme = {
     active = null;
     pending = new Map();
     pendingLoaded = false;
+    flushInFlight = false;
   },
 };

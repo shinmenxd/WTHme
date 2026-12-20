@@ -20,9 +20,11 @@ or passwords.
 1. Open `chrome://extensions` (or `edge://extensions`).
 2. Turn on **Developer mode**.
 3. Click **Load unpacked** and pick this `tracker-extension` folder.
-4. Open Wthme, go to **Learning**, and find the card **Track time by itself**.
-5. Click **Copy token** (the token is shown once) and click **New token** if you
-   lost it.
+4. Open Wthme, go to **Learning**, and click **Allow auto-tracking** when
+   Wthme asks. The tracker token is only given after you allow
+   auto-tracking; turning on your public link alone does not give a token.
+5. In the card **Track time by itself**, click **Copy token** (the token is
+   shown once) and click **New token** if you lost it.
 6. Click the Wthme Tracker icon in your browser toolbar, paste the token, and
    click **Save**. Keep the address as `http://127.0.0.1:8787` for local use, or
    set your deployed site address (for example `https://wthme.example.com`).
@@ -41,6 +43,9 @@ or passwords.
   counted twice.
 - When the PC tracker and this extension run together, extension website time
   has priority; the server trims overlapping PC-tracker browser time.
+- If you turn auto-tracking off in Wthme, recording stops: the helper shows
+  that in its popup status and time while it is off is dropped, not saved.
+  Turn auto-tracking back on to record again.
 - The token only allows adding website entries to your log. You can make a new
   token or turn it off on the Learning page at any time; the old one stops
   working immediately.

@@ -85,19 +85,44 @@ $saveButton.Add_Click({
     $status.Text = 'The Wthme address must start with http:// or https://'
     return
   }
-  if ($token -eq 'saved-token-is-protected' -and (Test-Path $ConfigPath)) {
-    $status.Text = 'Your protected token is already saved.'
-    return
+  # Re-read config.json so settings this window does not edit
+  # (collectTitles, excludeApps, anything else) survive a save.
+  $existing = $null
+  if (Test-Path $ConfigPath) {
+    try { $existing = Get-Content -Path $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $existing = $null }
+    if ($existing -and $existing -isnot [PSCustomObject]) { $existing = $null }
   }
-  if ($token.Length -lt 16) {
+  $tokenProtected = $null
+  if ($token -eq 'saved-token-is-protected') {
+    # The placeholder only means "keep the saved token", so an edited
+    # address is saved with the existing token. If config.json was deleted
+    # there is no saved token, and the placeholder itself must never be
+    # saved as one.
+    if ($existing -and $existing.tokenProtected) {
+      $tokenProtected = [string]$existing.tokenProtected
+    } else {
+      $status.Text = 'Paste the full tracker token first.'
+      return
+    }
+  } elseif ($token.Length -lt 16) {
     $status.Text = 'Paste the full tracker token first.'
     return
+  } else {
+    $tokenProtected = Protect-Token $token
   }
   $saved = [ordered]@{
     serverUrl = $server
-    tokenProtected = Protect-Token $token
+    tokenProtected = $tokenProtected
   }
-  $saved | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
+  if ($existing) {
+    foreach ($property in $existing.PSObject.Properties) {
+      # serverUrl/tokenProtected are set above; a legacy plain token is
+      # dropped now that the protected form is saved.
+      if ($property.Name -eq 'serverUrl' -or $property.Name -eq 'tokenProtected' -or $property.Name -eq 'token') { continue }
+      $saved[$property.Name] = $property.Value
+    }
+  }
+  $saved | ConvertTo-Json -Depth 10 | Set-Content -Path $ConfigPath -Encoding UTF8
   $tokenBox.Text = 'saved-token-is-protected'
   $status.Text = 'Saved. The token is protected for this Windows user.'
 })

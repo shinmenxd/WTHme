@@ -4,7 +4,7 @@
 ; certificate after building.
 
 #define MyAppName "Wthme PC Tracker"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Alok Choudhary"
 
 [Setup]
@@ -35,6 +35,12 @@ Name: "{autodesktop}\Wthme PC Tracker"; Filename: "{app}\start-tracker-gui.cmd";
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+
+[UninstallDelete]
+; Settings and unsent time created while running; not installed files.
+Type: files; Name: "{app}\config.json"
+Type: files; Name: "{app}\queue.json"
+Type: files; Name: "{app}\pause.flag"
 
 [Run]
 Filename: "{app}\start-tracker-gui.cmd"; Description: "Open Wthme PC Tracker setup"; Flags: nowait postinstall skipifsilent

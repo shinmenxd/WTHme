@@ -13,19 +13,28 @@ of you. It adds that time to your Wthme Learning log.
 - It never reads files, keystrokes, passwords, screenshots, page content,
   camera, or microphone.
 - Wthme pages, the Start menu, and the lock screen are skipped.
-- Time stops after 2 minutes without keyboard or mouse use (idle pause).
+- Time stops after 2 minutes without keyboard or mouse use (idle pause). A
+  mapped game in front is the exception: gamepads do not reset the Windows
+  idle timer, so game time keeps counting while the game is in front.
 - Sleep/hibernate gaps are never counted; after wake the gap is ignored.
 
 ## Start it
 
 1. Open Wthme and go to **Learning**.
-2. Turn on your public link or click **Get my tracker token**.
-3. Click **Copy token**. The token is shown once; the server keeps only a hash.
+2. Click **Allow auto-tracking** when Wthme asks (on the Learning page or in
+   profile settings). The tracker token is only given after you allow
+   auto-tracking; turning on your public link alone does not give a token.
+3. In the **Track time by itself** card, click **Copy token**. The token is
+   shown once; the server keeps only a hash.
 4. Double-click `start-tracker-gui.cmd` for the setup window, or
    `start-tracker.cmd` for the plain console version.
 5. Paste the Wthme address and token, save, then start tracking.
 6. Keep the tracker window open while you study. Close it or press Ctrl+C to
    stop.
+
+If you later turn auto-tracking off in Wthme, recording stops: the tracker
+prints a warning and time while it is off is dropped, not saved or queued.
+Turn auto-tracking back on to record again.
 
 The tracker saves the server address in `pc-tracker/config.json` (ignored by
 git). The token is stored as `tokenProtected`, encrypted with Windows DPAPI for
@@ -38,7 +47,8 @@ address (for example `https://wthme.example.com`) in the setup window.
 - **Pause tracking:** create a file named `pause.flag` in this folder (or pass
   `-PauseFile <path>`). Delete it to resume. Anything you do while paused is not
   recorded.
-- **Exclude private apps:** list process names (one per line) in `exclude.txt`
+- **Exclude private apps:** list process names (one per line, with or
+  without `.exe`) in `exclude.txt`
   in this folder, for example:
   ```
   # private apps
@@ -69,7 +79,8 @@ address (for example `https://wthme.example.com`) in the setup window.
   Counter-Strike 2, Valorant, Fortnite, Elden Ring, Dota 2, League of Legends,
   Overwatch, The Witcher 3, Cyberpunk 2077, Stardew Valley, Roblox, Rocket
   League, FIFA/EA FC, Forza Horizon 5, Skyrim, Skyrim/FromSoftware titles,
-  Genshin Impact, and others. Edit `$GameMap` in `tracker.ps1` to add more.
+  Genshin Impact, Apex Legends, PUBG, and others. Edit `$GameMap` in
+  `tracker.ps1` to add more.
 - **Browsers:** with titles off, Chrome time is logged as `Google Chrome`
   (Browsing) and overlapping website time from the extension wins. With
   `-CollectTitles`, the page title becomes the topic and the kind is `website`.
