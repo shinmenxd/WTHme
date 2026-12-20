@@ -19,6 +19,8 @@ before(async () => {
   await alice.register('alice', 'Alice');
   await bob.register('bob', 'Bob');
   await carol.register('carol', 'Carol');
+  // Auto-tracking is off until allowed; Alice allows it for the tracker tests.
+  await alice.patch('/api/account/privacy', { autoTracking: true });
 });
 
 after(async () => {
@@ -164,6 +166,46 @@ test('tracker ingest: validation, classification and idempotency', async () => {
   assert.equal(gta[0].kind, 'game');
   assert.equal(gta[0].source, 'tracker');
   assert.equal(gta[0].seconds, 3600);
+});
+
+test('consent: auto-tracking stays off until the user allows it', async () => {
+  const dave = createClient(srv.base);
+  const registered = await dave.register('dave', 'Dave');
+  assert.equal(registered.autoTracking, null);
+  assert.equal(registered.shareActivity, null);
+  assert.equal(registered.soundsEnabled, true);
+
+  // No tracker token can be made before allowing auto-tracking, and turning
+  // the public link on does not create one either.
+  assert.equal((await dave.post('/api/tracker/token')).status, 403);
+  const share = await dave.post('/api/share');
+  assert.equal(share.status, 200);
+  assert.equal(share.data.trackerToken, null);
+  assert.equal(share.data.trackerTokenSet, false);
+
+  // Allow it, make a token, then turn it off again: submissions are dropped.
+  const allowed = await dave.patch('/api/account/privacy', { autoTracking: true });
+  assert.equal(allowed.data.user.autoTracking, true);
+  const token = (await dave.post('/api/tracker/token')).data.trackerToken;
+  assert.ok(token);
+  const headers = { Authorization: `Bearer ${token}` };
+  const entry = {
+    entries: [{ kind: 'game', name: 'GTA 5', topic: 'Gaming', seconds: 600, startedAt: isoSecondsAgo(600) }],
+  };
+  assert.equal((await anon.post('/api/tracker/activity', entry, headers)).data.saved, 1);
+
+  await dave.patch('/api/account/privacy', { autoTracking: false });
+  const dropped = await anon.post('/api/tracker/activity', entry, headers);
+  assert.equal(dropped.status, 200);
+  assert.equal(dropped.data.saved, 0);
+  assert.equal(dropped.data.autoTracking, false);
+  const entries = (await dave.get('/api/activity')).data.entries;
+  assert.equal(entries.filter((item) => item.name === 'GTA 5').length, 1);
+
+  // Bad input is rejected; sounds toggle round-trips.
+  assert.equal((await dave.patch('/api/account/privacy', { autoTracking: 'yes' })).status, 400);
+  const quiet = await dave.patch('/api/account/privacy', { soundsEnabled: false });
+  assert.equal(quiet.data.user.soundsEnabled, false);
 });
 
 test('browser-extension time takes priority over overlapping PC tracker time', async () => {

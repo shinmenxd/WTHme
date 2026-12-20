@@ -160,6 +160,16 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  updatePrivacy: (input: {
+    autoTracking?: boolean;
+    shareActivity?: boolean;
+    soundsEnabled?: boolean;
+  }) =>
+    request<{ user: User }>('/api/account/privacy', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+
   dashboard: () => request<Dashboard>('/api/dashboard'),
 
   dailyStats: (days = 7) =>

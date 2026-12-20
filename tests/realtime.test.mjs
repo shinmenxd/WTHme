@@ -22,6 +22,10 @@ before(async () => {
   aliceId = (await alice.register('alice', 'Alice')).id;
   bobId = (await bob.register('bob', 'Bob')).id;
   carolId = (await carol.register('carol', 'Carol')).id;
+  // Activity sharing is off until allowed; everyone allows it for these tests.
+  await alice.patch('/api/account/privacy', { shareActivity: true });
+  await bob.patch('/api/account/privacy', { shareActivity: true });
+  await carol.patch('/api/account/privacy', { shareActivity: true });
   roomId = (await alice.post('/api/rooms', { name: 'Calculus Club' })).data.room.id;
   // Make Bob and Carol members so they share the room for presence/chat tests.
   await bob.post(`/api/rooms/${roomId}/join`, {});
@@ -79,6 +83,50 @@ test('presence shows who is online and what they are focusing on', async () => {
     endsAt: Date.now() + 10 * 60 * 1000,
     taskTitle: 'Linear algebra',
   });
+});
+
+test('consent: activity is hidden from others until sharing is allowed', async () => {
+  await bob.patch('/api/account/privacy', { shareActivity: false });
+  wsA.clear();
+  wsB.clear();
+  wsB.send({
+    type: 'status.update',
+    kind: 'tracking',
+    startedAt: Date.now() - 60_000,
+    taskTitle: 'GTA 5',
+  });
+
+  // Alice only sees Bob online and idle — no activity name, no timer.
+  const hidden = await wsA.waitFor(
+    (msg) =>
+      msg.type === 'presence' &&
+      msg.users.some((u) => u.userId === bobId && u.online === true && u.status?.kind === 'idle'),
+  );
+  const bobRow = hidden.users.find((u) => u.userId === bobId);
+  assert.equal(bobRow.status.taskTitle, null);
+  assert.equal(bobRow.away, false);
+
+  // Bob still sees his own running watch.
+  const own = await wsB.waitFor(
+    (msg) =>
+      msg.type === 'presence' &&
+      msg.users.some(
+        (u) => u.userId === bobId && u.status?.kind === 'tracking' && u.status?.taskTitle === 'GTA 5',
+      ),
+  );
+  assert.ok(own);
+
+  // Allowing sharing reveals it again, without Bob restarting anything.
+  wsA.clear();
+  await bob.patch('/api/account/privacy', { shareActivity: true });
+  await wsA.waitFor(
+    (msg) =>
+      msg.type === 'presence' &&
+      msg.users.some(
+        (u) => u.userId === bobId && u.status?.kind === 'tracking' && u.status?.taskTitle === 'GTA 5',
+      ),
+  );
+  wsB.send({ type: 'status.update', kind: 'idle', endsAt: null, taskTitle: null });
 });
 
 test('rooms: join, late joining member, status changes and leave', async () => {

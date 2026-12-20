@@ -242,6 +242,10 @@ function publicUser(row) {
     displayName: row.display_name,
     avatar: row.avatar ?? null,
     hideFromCompare: Boolean(row.hide_from_compare),
+    // Consent prefs: null until the user answers the permission prompt.
+    autoTracking: row.auto_tracking == null ? null : Boolean(row.auto_tracking),
+    shareActivity: row.share_activity == null ? null : Boolean(row.share_activity),
+    soundsEnabled: row.sounds_enabled == null ? true : Boolean(row.sounds_enabled),
     email: row.email ?? null,
     emailVerified: Boolean(row.email_verified),
     timezone: normalizeTimeZone(row.timezone) || DEFAULT_TIMEZONE,
@@ -944,6 +948,36 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   }
   const updated = publicUser(store.getUserById(req.user.id));
   updateConnectedProfile(updated);
+  return res.json({ user: updated });
+});
+
+/**
+ * Consent prefs: auto-tracking (PC tracker / browser helper recording),
+ * sharing live activity with rooms, and timer sounds. Both tracking and
+ * sharing stay off until the user explicitly allows them here.
+ */
+app.patch('/api/account/privacy', requireAuth, (req, res) => {
+  const input = {};
+  for (const field of ['autoTracking', 'shareActivity', 'soundsEnabled']) {
+    if (req.body?.[field] !== undefined) {
+      if (typeof req.body[field] !== 'boolean') {
+        return res.status(400).json({ error: `Send ${field} as true or false.` });
+      }
+      input[field] = req.body[field];
+    }
+  }
+  if (Object.keys(input).length === 0) {
+    return res.status(400).json({ error: 'Nothing to update.' });
+  }
+  const updated = publicUser(store.setUserConsent(req.user.id, input));
+  // Apply at once to the live connection: turning sharing off hides the
+  // running watch from everyone else right away, detached watch included.
+  const client = clientsByUser.get(req.user.id);
+  if (client) client.shareActivity = updated.shareActivity === true;
+  if (updated.shareActivity !== true) detachedStatusByUser.delete(req.user.id);
+  if (client?.roomId != null) broadcastRoomState(client.roomId);
+  broadcastLobby();
+  broadcastPresence();
   return res.json({ user: updated });
 });
 
@@ -1721,11 +1755,16 @@ app.get('/api/share', requireAuth, (req, res) => {
 });
 
 app.post('/api/share', requireAuth, (req, res) => {
-  // Turning sharing on also makes sure a tracker token exists for the helpers.
+  // A tracker token is only created once the user has allowed auto-tracking.
   // The plain-text token is returned only when it is created here.
   const token = store.ensureShareToken(req.user.id);
-  const trackerToken = store.ensureTrackerToken(req.user.id);
-  return res.json({ shareToken: token, trackerToken, trackerTokenSet: true });
+  const trackerToken =
+    req.user.autoTracking === true ? store.ensureTrackerToken(req.user.id) : null;
+  return res.json({
+    shareToken: token,
+    trackerToken,
+    trackerTokenSet: store.getShareInfo(req.user.id).trackerTokenSet,
+  });
 });
 
 app.delete('/api/share', requireAuth, (req, res) => {
@@ -1738,6 +1777,11 @@ app.post('/api/tracker/token', requireAuth, (req, res) => {
   if (req.body?.revoke === true) {
     store.revokeTrackerToken(req.user.id);
     return res.json({ trackerToken: null, trackerTokenSet: false });
+  }
+  if (req.user.autoTracking !== true) {
+    return res.status(403).json({
+      error: 'Allow auto-tracking first. You can turn it on from the Learning page or profile settings.',
+    });
   }
   return res.json({ trackerToken: store.rotateTrackerToken(req.user.id), trackerTokenSet: true });
 });
@@ -1766,6 +1810,13 @@ app.post('/api/tracker/activity', (req, res) => {
 
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 100) : [];
   if (entries.length === 0) return res.json({ saved: 0, skipped: 0 });
+
+  // Consent gate: nothing is recorded until the user allows auto-tracking.
+  // A 200 with saved: 0 keeps the helpers from retrying data that was
+  // intentionally dropped.
+  if (user.auto_tracking !== 1) {
+    return res.json({ saved: 0, skipped: entries.length, autoTracking: false });
+  }
 
   const nowMs = Date.now();
   const earliestMs = nowMs - 24 * 60 * 60 * 1000;
@@ -1965,6 +2016,28 @@ const callPresence = new Map();
 /** userId -> client (one live tab per person) */
 const clientsByUser = new Map();
 const clientsByWs = new Map();
+/**
+ * Watches that keep running after their owner closes the tab/app.
+ * userId -> { roomId, status, username, displayName, avatar, expiresAt }
+ * Held in memory: survives tab/app close, not a server restart.
+ */
+const detachedStatusByUser = new Map();
+
+function detachedExpiry(status) {
+  if (status.kind === 'tracking' && status.startedAt) return status.startedAt + 12 * 60 * 60 * 1000;
+  if (status.endsAt) return status.endsAt + 5 * 60 * 1000;
+  return Date.now() + 5 * 60 * 1000;
+}
+
+function liveDetached(userId) {
+  const detached = detachedStatusByUser.get(userId);
+  if (!detached) return null;
+  if (Date.now() > detached.expiresAt) {
+    detachedStatusByUser.delete(userId);
+    return null;
+  }
+  return detached;
+}
 
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
@@ -1975,7 +2048,7 @@ function sendError(client, message) {
 }
 
 function idleStatus() {
-  return { kind: 'idle', endsAt: null, taskTitle: null };
+  return { kind: 'idle', endsAt: null, startedAt: null, taskTitle: null };
 }
 
 function publicPeer(client) {
@@ -1987,27 +2060,62 @@ function publicPeer(client) {
   };
 }
 
-function publicMember(client, roomId) {
+/**
+ * Consent gate for live activity: unless the owner allowed sharing, other
+ * people see a plain idle status — never the activity name or timer. The
+ * owner always sees their own real status.
+ */
+function visibleStatus(ownerId, status, shareAllowed, viewerId) {
+  if (ownerId === viewerId || shareAllowed) return status;
+  return idleStatus();
+}
+
+function publicMember(client, roomId, viewerId) {
   const membership = store.getMembership(roomId, client.userId);
   return {
     ...publicPeer(client),
     role: membership?.role ?? 'member',
     voice: client.callKey === `room:${roomId}`,
     speaking: Boolean(client.speaking),
-    status: client.status,
+    status: visibleStatus(client.userId, client.status, client.shareActivity, viewerId),
   };
 }
 
-function presenceMembers(roomId) {
+function presenceMembers(roomId, viewerId) {
   const presence = roomPresence.get(roomId);
-  return presence ? [...presence.values()].map((client) => publicMember(client, roomId)) : [];
+  const members = presence
+    ? [...presence.values()].map((client) => publicMember(client, roomId, viewerId))
+    : [];
+  for (const [userId, detached] of detachedStatusByUser) {
+    if (detached.roomId !== roomId || clientsByUser.has(userId)) continue;
+    if (!liveDetached(userId)) continue;
+    // An away entry itself reveals a running watch, so it is only listed
+    // when the owner allowed sharing their activity.
+    if (!detached.shareActivity && userId !== viewerId) continue;
+    const membership = store.getMembership(roomId, userId);
+    if (!membership || membership.banned) continue;
+    members.push({
+      userId,
+      username: detached.username,
+      displayName: detached.displayName,
+      avatar: detached.avatar,
+      role: membership.role ?? 'member',
+      voice: false,
+      speaking: false,
+      away: true,
+      status: detached.status,
+    });
+  }
+  return members;
 }
 
 function buildLobbyFor(userId) {
   return store.listRoomsForUser(userId).map((room) => {
     // Do not leak members of a private room to someone who is not a member.
-    const members = room.visibility === 'public' || room.isMember ? presenceMembers(room.id) : [];
-    return { ...room, onlineCount: members.length, members };
+    const members =
+      room.visibility === 'public' || room.isMember ? presenceMembers(room.id, userId) : [];
+    const onlineCount = roomPresence.get(room.id)?.size ?? 0;
+    return { ...room, onlineCount, members };
   });
 }
 
@@ -2031,10 +2139,18 @@ function broadcastPresence() {
   for (const client of clientsByUser.values()) {
     const users = store.getDirectoryUsersFor(client.userId).map((user) => {
       const connected = clientsByUser.get(user.userId);
+      const detached = connected ? null : liveDetached(user.userId);
+      const shareAllowed = connected ? connected.shareActivity : detached?.shareActivity;
       return {
         ...user,
         online: Boolean(connected),
-        status: connected ? connected.status : idleStatus(),
+        away: Boolean(detached) && (shareAllowed || user.userId === client.userId),
+        status: visibleStatus(
+          user.userId,
+          connected ? connected.status : detached ? detached.status : idleStatus(),
+          shareAllowed,
+          client.userId,
+        ),
       };
     });
     send(client.ws, { type: 'presence', users });
@@ -2045,11 +2161,14 @@ function broadcastRoomState(roomId) {
   const room = store.getRoom(roomId);
   const presence = roomPresence.get(roomId);
   if (!room || !presence) return;
-  const payload = {
-    type: 'room.state',
-    room: { ...room, members: presenceMembers(roomId) },
-  };
-  for (const client of presence.values()) send(client.ws, payload);
+  // presenceMembers() also lists away watchers whose timer still runs here.
+  // Built per viewer so activity is only shared with consent (see above).
+  for (const client of presence.values()) {
+    send(client.ws, {
+      type: 'room.state',
+      room: { ...room, members: presenceMembers(roomId, client.userId) },
+    });
+  }
 }
 
 function updateConnectedProfile(user) {
@@ -2058,6 +2177,7 @@ function updateConnectedProfile(user) {
     client.username = user.username;
     client.displayName = user.displayName;
     client.avatar = user.avatar;
+    if (user.shareActivity !== undefined) client.shareActivity = user.shareActivity === true;
     if (client.roomId != null) broadcastRoomState(client.roomId);
     broadcastLobby();
     broadcastPresence();
@@ -2115,7 +2235,23 @@ function removeFromRoom(client) {
 function cleanupClient(client) {
   if (client.closed) return;
   client.closed = true;
+  // Keep a running watch visible to the room after the tab/app closes.
+  // Skipped when a newer tab replaced this connection (it re-sends status).
+  const replaced = clientsByUser.get(client.userId) !== client;
+  if (!replaced && client.status && client.status.kind !== 'idle') {
+    detachedStatusByUser.set(client.userId, {
+      roomId: client.roomId,
+      status: client.status,
+      shareActivity: Boolean(client.shareActivity),
+      username: client.username,
+      displayName: client.displayName,
+      avatar: client.avatar,
+      expiresAt: detachedExpiry(client.status),
+    });
+  }
+  const detachedRoomId = client.roomId;
   removeFromRoom(client);
+  if (detachedRoomId != null) broadcastRoomState(detachedRoomId);
   if (client.callKey != null) leaveCall(client);
   if (clientsByUser.get(client.userId) === client) clientsByUser.delete(client.userId);
   clientsByWs.delete(client.ws);
@@ -2540,15 +2676,56 @@ function handleMessage(client, raw) {
     }
 
     case 'status.update': {
-      const kind = ['idle', 'focus', 'break'].includes(msg.kind) ? msg.kind : 'idle';
+      const kind = ['idle', 'focus', 'break', 'tracking'].includes(msg.kind) ? msg.kind : 'idle';
       const endsAt =
-        kind !== 'idle' && typeof msg.endsAt === 'number' && Number.isFinite(msg.endsAt)
+        (kind === 'focus' || kind === 'break') && typeof msg.endsAt === 'number' && Number.isFinite(msg.endsAt)
           ? msg.endsAt
           : null;
+      const startedAt =
+        kind === 'tracking' && typeof msg.startedAt === 'number' && Number.isFinite(msg.startedAt)
+          ? Math.min(msg.startedAt, Date.now())
+          : null;
       const taskTitle = typeof msg.taskTitle === 'string' ? cleanText(msg.taskTitle, 80) || null : null;
-      client.status = { kind, endsAt, taskTitle };
+      client.status = { kind, endsAt, startedAt, taskTitle };
+      detachedStatusByUser.delete(client.userId);
       if (client.roomId != null) broadcastRoomState(client.roomId);
       broadcastPresence();
+      return;
+    }
+
+    case 'chat.typing': {
+      const now = Date.now();
+      if (client.lastTypingAt && now - client.lastTypingAt < 250) return;
+      client.lastTypingAt = now;
+      const typing = msg.typing !== false;
+      const payload = {
+        type: 'chat.typing',
+        fromUserId: client.userId,
+        fromName: client.displayName,
+        fromAvatar: client.avatar,
+        roomId: msg.roomId != null ? Number(msg.roomId) : null,
+        typing,
+      };
+      if (msg.roomId != null) {
+        const roomId = Number(msg.roomId);
+        if (!Number.isInteger(roomId) || roomId < 1) return;
+        const membership = store.getMembership(roomId, client.userId);
+        if (!membership || membership.banned) return;
+        const presence = roomPresence.get(roomId);
+        if (presence) {
+          for (const member of presence.values()) {
+            if (member.userId !== client.userId) send(member.ws, payload);
+          }
+        }
+        return;
+      }
+      if (msg.toUserId != null) {
+        const recipientId = Number(msg.toUserId);
+        if (!Number.isInteger(recipientId) || recipientId === client.userId) return;
+        if (store.isBlockedBetween(client.userId, recipientId)) return;
+        const recipient = clientsByUser.get(recipientId);
+        if (recipient) send(recipient.ws, payload);
+      }
       return;
     }
 
@@ -2625,6 +2802,7 @@ wss.on('connection', (ws, _req, auth) => {
     roomId: null,
     callKey: null,
     speaking: false,
+    shareActivity: user.shareActivity === true,
     status: idleStatus(),
     closed: false,
     windowStart: Date.now(),
@@ -2700,6 +2878,18 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 const heartbeat = setInterval(() => {
+  let pruned = false;
+  for (const [userId, detached] of detachedStatusByUser) {
+    if (Date.now() > detached.expiresAt) {
+      detachedStatusByUser.delete(userId);
+      pruned = true;
+      if (detached.roomId != null) broadcastRoomState(detached.roomId);
+    }
+  }
+  if (pruned) {
+    broadcastLobby();
+    broadcastPresence();
+  }
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
       ws.terminate();

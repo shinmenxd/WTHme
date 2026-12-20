@@ -4,6 +4,11 @@ export type User = {
   displayName: string;
   avatar: string | null;
   hideFromCompare?: boolean;
+  /** Consent: PC tracker / browser helper recording. Null until asked. */
+  autoTracking?: boolean | null;
+  /** Consent: room members see what I am running. Null until asked. */
+  shareActivity?: boolean | null;
+  soundsEnabled?: boolean;
   email?: string | null;
   emailVerified?: boolean;
   timezone?: string;
@@ -62,11 +67,13 @@ export type LeaderboardRow = {
   isMe: boolean;
 };
 
-export type FocusKind = 'idle' | 'focus' | 'break';
+export type FocusKind = 'idle' | 'focus' | 'break' | 'tracking';
 
 export type MemberStatus = {
   kind: FocusKind;
   endsAt: number | null;
+  /** Count-up (stopwatch) start time when kind is 'tracking'. */
+  startedAt?: number | null;
   taskTitle: string | null;
 };
 
@@ -80,6 +87,8 @@ export type RoomMember = {
   role?: RoomRole;
   voice: boolean;
   speaking?: boolean;
+  /** True when the tab/app is closed but their watch is still running. */
+  away?: boolean;
   status: MemberStatus;
 };
 
@@ -158,7 +167,8 @@ export type ChatUser = {
 
 export type DirectoryUser = ChatUser & {
   online: boolean;
-  status?: { kind: 'idle' | 'focus' | 'break'; endsAt: number | null; taskTitle: string | null };
+  away?: boolean;
+  status?: MemberStatus;
 };
 
 export type GroupCallInfo = {

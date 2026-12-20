@@ -37,6 +37,9 @@ db.exec(`
     tracker_token TEXT,
     tracker_token_hash TEXT,
     hide_from_compare INTEGER NOT NULL DEFAULT 0,
+    auto_tracking INTEGER,
+    share_activity INTEGER,
+    sounds_enabled INTEGER NOT NULL DEFAULT 1,
     timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
     email_verified INTEGER NOT NULL DEFAULT 0,
     email_verify_token_hash TEXT,
@@ -220,6 +223,11 @@ ensureColumn('users', 'share_token', 'TEXT');
 ensureColumn('users', 'tracker_token', 'TEXT');
 ensureColumn('users', 'tracker_token_hash', 'TEXT');
 ensureColumn('users', 'hide_from_compare', 'INTEGER NOT NULL DEFAULT 0');
+// Consent prefs. auto_tracking / share_activity stay NULL until the user
+// answers the permission prompt: NULL = not asked, 0 = declined, 1 = allowed.
+ensureColumn('users', 'auto_tracking', 'INTEGER');
+ensureColumn('users', 'share_activity', 'INTEGER');
+ensureColumn('users', 'sounds_enabled', 'INTEGER NOT NULL DEFAULT 1');
 ensureColumn('users', 'timezone', "TEXT NOT NULL DEFAULT 'Asia/Kolkata'");
 ensureColumn('users', 'email_verified', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('users', 'email_verify_token_hash', 'TEXT');
@@ -392,7 +400,7 @@ function normalizeTimeZone(value) {
 /* ------------------------------- users ------------------------------- */
 
 const USER_SELECT =
-  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, share_token, tracker_token_hash, hide_from_compare, timezone, role, suspended_until, suspended_reason, created_at FROM users';
+  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, share_token, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at FROM users';
 
 export function getUserById(id) {
   return db.prepare(`${USER_SELECT} WHERE id = ?`).get(id);
@@ -483,6 +491,31 @@ export function setUserPrivacy(userId, { hideFromCompare }) {
     hideFromCompare ? 1 : 0,
     userId,
   );
+  return getUserById(userId);
+}
+
+/**
+ * Consent prefs, updated one at a time from the permission prompts and the
+ * profile settings. Only boolean fields present in the input are changed.
+ */
+export function setUserConsent(userId, { autoTracking, shareActivity, soundsEnabled }) {
+  const fields = [];
+  const values = [];
+  if (typeof autoTracking === 'boolean') {
+    fields.push('auto_tracking = ?');
+    values.push(autoTracking ? 1 : 0);
+  }
+  if (typeof shareActivity === 'boolean') {
+    fields.push('share_activity = ?');
+    values.push(shareActivity ? 1 : 0);
+  }
+  if (typeof soundsEnabled === 'boolean') {
+    fields.push('sounds_enabled = ?');
+    values.push(soundsEnabled ? 1 : 0);
+  }
+  if (fields.length > 0) {
+    db.prepare(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`).run(...values, userId);
+  }
   return getUserById(userId);
 }
 
@@ -648,7 +681,8 @@ export function createSession(tokenHash, userId, expiresAt, meta = {}) {
 export function getUserBySession(tokenHash) {
   return db
     .prepare(
-      `SELECT u.id, u.username, u.display_name, u.avatar, u.hide_from_compare, u.email, u.email_verified,
+      `SELECT u.id, u.username, u.display_name, u.avatar, u.hide_from_compare, u.auto_tracking,
+              u.share_activity, u.sounds_enabled, u.email, u.email_verified,
               u.timezone, u.role, u.suspended_until, u.suspended_reason, u.created_at,
               s.public_id AS session_public_id
        FROM sessions s
@@ -2091,6 +2125,9 @@ export function exportUserData(userId) {
       emailVerified: Boolean(user.email_verified),
       timezone: user.timezone,
       hideFromCompare: Boolean(user.hide_from_compare),
+      autoTracking: user.auto_tracking == null ? null : Boolean(user.auto_tracking),
+      shareActivity: user.share_activity == null ? null : Boolean(user.share_activity),
+      soundsEnabled: user.sounds_enabled == null ? true : Boolean(user.sounds_enabled),
       createdAt: user.created_at,
     },
     tasks,
