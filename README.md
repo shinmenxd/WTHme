@@ -8,15 +8,16 @@ A shared Pomodoro study app for students and friends. Start a focus round,
 join a study room, see what everyone is working on, talk when you need to,
 and keep a record of what you actually learned.
 
-[![Latest release](https://img.shields.io/github/v/release/shinmenxd/wthme?label=download)](https://github.com/shinmenxd/wthme/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/shinmenxd/WTHme?label=download)](https://github.com/shinmenxd/WTHme/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 ![Node.js 22.5+](https://img.shields.io/badge/Node.js-22.5%2B-339933?logo=nodedotjs&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)
 
-**[Download the desktop app](https://github.com/shinmenxd/wthme/releases/latest)**
+**[Download the desktop app](https://github.com/shinmenxd/WTHme/releases/latest)**
+· [Website](https://shinmenxd.github.io/WTHme/)
 · [Run it yourself](#run-it-yourself)
 · [Deploy a shared server](#deploy-a-shared-server)
-· [Report a bug](https://github.com/shinmenxd/wthme/issues)
+· [Report a bug](https://github.com/shinmenxd/WTHme/issues)
 
 </div>
 
@@ -33,9 +34,9 @@ and your learning log, so the day adds up to something you can look back on.
 
 ## Download
 
-Desktop builds are available for Windows, macOS and Linux from the
-[latest release](https://github.com/shinmenxd/wthme/releases/latest).
-Pick one file for your computer:
+Desktop builds are available for Windows, macOS, and Linux from the
+[latest release](https://github.com/shinmenxd/WTHme/releases/latest).
+One file per platform:
 
 | System | Download |
 | --- | --- |
@@ -105,15 +106,12 @@ or connects the desktop app to it from **Server settings**. See
 - Member roles, invite links with expiry and use limits, remove/ban controls,
   and ownership transfer.
 
-### Chat, voice calls and screen sharing
+### Friends, chat, voice calls and screen sharing
 
-- Member-only room chat and private messages, with a typing indicator that
-  shows the person's photo while they type.
-- Room and private voice calls over WebRTC, with mute, deafen, speaking
-  indicators and screen sharing from light 480p/15 FPS up to 1080p/60 FPS.
-  The default is 720p/15 FPS so games and study apps keep their frame rate.
-- Block and report controls for users, messages and rooms. Admins review
-  reports inside the app.
+- **Friends & unique handles:** Every account has a unique `@username` handle (Discord-style). Add friends by handle, accept or decline requests, see live online/focusing status, and jump straight into a DM.
+- **Special Focus Mode:** Choose which distractions stay on (calls, chat, notifications, leaderboard, friends' activity, sounds, minimal timer) and hide the rest until you switch it off.
+- **Chat & calls:** Member-only room chat and private messages with live typing indicators, plus WebRTC voice calls with mute, deafen, speaking indicators, and screen sharing (480p/15 FPS up to 1080p/60 FPS, defaulting to 720p/15 FPS).
+- **Safety:** Block and report controls for users, messages, and rooms. Admins review reports inside the app.
 
 ### Learning log
 
@@ -165,8 +163,7 @@ entries, even if a helper is still running.
 
 ### Accounts and privacy
 
-- Username/password accounts, with optional Google and GitHub sign-in on a
-  hosted server.
+- Username/password accounts, plus optional **Google**, **GitHub**, and **Discord** sign-in on a hosted server.
 - Optional recovery email, verification, password reset, active-session
   management, account data export and account deletion.
 - Passwords are stored as scrypt hashes, never as plain text.
@@ -181,8 +178,8 @@ entries, even if a helper is still running.
 You need Node.js 22.5 or newer.
 
 ```bash
-git clone https://github.com/shinmenxd/wthme.git
-cd wthme
+git clone https://github.com/shinmenxd/WTHme.git
+cd WTHme
 npm install
 npm run build
 npm start
@@ -218,9 +215,10 @@ with a **persistent disk**. A static or serverless host will lose the data.
 5. Configure email for verification and password reset, a TURN server for
    reliable voice calls on strict networks, and an admin username before
    inviting people.
-6. For Google/GitHub sign-in, create OAuth apps with these callback URLs:
+6. For Google, GitHub, or Discord sign-in, create OAuth apps with these callback URLs:
    - `https://your-domain/api/auth/google/callback`
    - `https://your-domain/api/auth/github/callback`
+   - `https://your-domain/api/auth/discord/callback`
 
 All settings are documented in [`.env.example`](.env.example). The longer
 deployment, backup, restore and rollback notes are in
@@ -253,13 +251,14 @@ the realtime WebSocket, and stores everything in `study.db` inside
 `DATA_DIR`. Schema changes run automatically at start-up.
 
 ```text
-src/                 React interface
-server/              API, realtime layer, database
+src/                 React interface (modular styles in src/styles/)
+server/              API, realtime WebSocket layer, SQLite database
 desktop/             Electron desktop app
+website/             Static download & landing site (GitHub Pages)
 pc-tracker/          Windows automatic time tracker
 tracker-extension/   Chrome/Edge automatic time tracker
 tests/               Unit, API, realtime, security and Playwright tests
-docs/                Deployment notes
+docs/                Deployment notes and screenshots
 ```
 
 ## Development
@@ -288,8 +287,7 @@ the GitHub Actions workflow when a `v*` tag is pushed.
   correctly when you reopen Wthme.
 - A custom background picture lives on the device where you set it; it does
   not sync to your other devices.
-- Google/GitHub sign-in, email delivery and TURN need your own accounts and
-  keys on a hosted server.
+- Google, GitHub, and Discord sign-in, email delivery, and TURN need your own accounts and keys on a hosted server.
 - Desktop builds are unsigned until code-signing certificates are added.
 
 ## Contributing

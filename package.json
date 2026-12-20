@@ -50,13 +50,13 @@
   "description": "Shared Pomodoro study rooms, chat, voice calls and a learning log for students.",
   "license": "MIT",
   "author": "Alok Choudhary",
-  "homepage": "https://github.com/shinmenxd/wthme",
+  "homepage": "https://github.com/shinmenxd/WTHme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/shinmenxd/wthme.git"
+    "url": "https://github.com/shinmenxd/WTHme.git"
   },
   "bugs": {
-    "url": "https://github.com/shinmenxd/wthme/issues"
+    "url": "https://github.com/shinmenxd/WTHme/issues"
   },
   "engines": {
     "node": ">=22.5"
@@ -145,7 +145,7 @@
       {
         "provider": "github",
         "owner": "shinmenxd",
-        "repo": "wthme",
+        "repo": "WTHme",
         "releaseType": "release"
       }
     ]

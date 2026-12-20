@@ -70,7 +70,7 @@
 
   async function refreshLatestRelease() {
     try {
-      var response = await fetch("https://api.github.com/repos/shinmenxd/wthme/releases/latest", {
+      var response = await fetch("https://api.github.com/repos/shinmenxd/WTHme/releases/latest", {
         headers: { Accept: "application/vnd.github+json" }
       });
       if (!response.ok) return;
