@@ -43,10 +43,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Take release notes from the changelog
+      - name: Write release notes
         run: |
-          awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2 > release-notes.md
-          cat release-notes.md
+          VER="${GITHUB_REF_NAME#v}"
+          cat <<EOF > release-notes.md
+          **New here?** Download the file for your computer and open it. Everything — interface, server, and local database — is included, so you do not need Node.js or any separate setup.
+
+          - **Windows:** \`Wthme-${VER}-win-x64-setup.exe\`. Windows may show a warning because the build is unsigned — click **More info**, then **Run anyway**.
+          - **Mac:** \`Wthme-${VER}-mac-universal.dmg\` (works on both Apple Silicon and Intel). Open it and drag **Wthme** into **Applications**. On first open, if macOS blocks it, open **System Settings > Privacy & Security**, scroll down, and choose **Open Anyway**.
+          - **Linux:** \`Wthme-${VER}-linux-x86_64.AppImage\`. Make it executable (\`chmod +x Wthme-${VER}-linux-x86_64.AppImage\`) and run it.
+
+          Closing the window keeps Wthme in the system tray (the menu bar on Mac), so your timers and presence stay live. To stop it completely, choose **Quit Wthme** from the tray.
+
+          **Already have it?** Quit the version you are running and install the new one above — your account, tasks, and learning log all carry over.
+          EOF
       - uses: actions/download-artifact@v4
         with:
           path: desktop-builds
