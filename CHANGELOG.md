@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.2 — 2026-12-20
+
+- Friends & unique `@username` handles: add study partners by handle, accept or
+  decline requests, see live status, and jump straight into a DM.
+- Discord OAuth login alongside fixed Google and GitHub sign-in.
+- Full horizontal `| WTHme` brand lockup across the app and website, plus a
+  transparent circular icon for the desktop app and taskbar.
+- Polished animations in both the app and website, modular stylesheets, and
+  dark-theme README screenshots.
+
 ## 1.3.1 — 2026-12-20
 
 - One download per platform now: the Windows setup, a single universal

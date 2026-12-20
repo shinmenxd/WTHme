@@ -34,6 +34,7 @@ jobs:
             release/desktop/*.exe
             release/desktop/*.dmg
             release/desktop/*.AppImage
+            release/desktop/*.yml
           if-no-files-found: error
 
   release:
