@@ -34,6 +34,7 @@ import { Avatar } from '../components/Avatar';
 import { ScreenQualitySelect, ScreenShareViews } from '../components/ScreenShare';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { ConsentCard } from '../components/ConsentCard';
+import { useSpecialFocus } from '../context/SpecialFocusContext';
 import { AppIcon } from '../components/AppIcon';
 import { formatChatTime, formatClock, formatStopwatch, plural } from '../lib/format';
 import type { ChatMessage, RoomDetails, RoomInvite, RoomMember, RoomMemberRecord, RoomTimer } from '../types';
@@ -199,6 +200,7 @@ export function RoomPage() {
   const { user } = useAuth();
   const socket = useSocket();
   const study = useStudy();
+  const specialFocus = useSpecialFocus();
   const [details, setDetails] = useState<RoomDetails | null>(null);
   const [memberRecords, setMemberRecords] = useState<RoomMemberRecord[]>([]);
   const [invites, setInvites] = useState<RoomInvite[]>([]);
@@ -313,7 +315,7 @@ export function RoomPage() {
 
   if (!activeRoom) {
     return (
-      <div className="room-page">
+      <div className={`room-page${specialFocus.allows('roomChat') ? '' : ' sf-hide-room-chat'}${specialFocus.allows('voicePrompts') ? '' : ' sf-hide-voice'}${specialFocus.allows('presenceFeed') ? '' : ' sf-hide-presence'}`}>
         <Link to="/rooms" className="back-link"><ArrowLeft size={16} /> All rooms</Link>
         <section className="card room-loading-card">
           {error || socket.socketError ? (
@@ -439,7 +441,7 @@ export function RoomPage() {
   });
 
   return (
-    <div className="room-page">
+    <div className={`room-page${specialFocus.allows('roomChat') ? '' : ' sf-hide-room-chat'}${specialFocus.allows('voicePrompts') ? '' : ' sf-hide-voice'}${specialFocus.allows('presenceFeed') ? '' : ' sf-hide-presence'}`}>
       <div className="room-head">
         <div>
           <h1>{activeRoom.visibility === 'private' && <Lock size={22} aria-label="Private room" />} {activeRoom.name}</h1>

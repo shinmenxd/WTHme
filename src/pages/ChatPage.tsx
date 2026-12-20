@@ -8,6 +8,8 @@ import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
 import { ScreenQualitySelect, ScreenShareViews } from '../components/ScreenShare';
 import { TypingIndicator } from '../components/TypingIndicator';
+import { useSpecialFocus } from '../context/SpecialFocusContext';
+import { SpecialFocusBlocked } from '../components/SpecialFocusPanel';
 import { formatChatTime } from '../lib/format';
 import type { BlockedUser, ChatMessage, ReportReason } from '../types';
 
@@ -23,6 +25,7 @@ const REPORT_REASONS: { value: ReportReason; label: string }[] = [
 export function ChatPage() {
   const { user } = useAuth();
   const socket = useSocket();
+  const specialFocus = useSpecialFocus();
   const myId = user?.id ?? -1;
   const [active, setActive] = useState<number | null>(null);
   const [threads, setThreads] = useState<Record<string, ChatMessage[]>>({});
@@ -157,6 +160,8 @@ export function ChatPage() {
       setNotice(`${person.displayName} is unblocked.`);
     } catch (caught) { showError(caught, 'Could not unblock this person.'); }
   };
+
+  if (!specialFocus.allows('privateChat')) return <SpecialFocusBlocked feature="Private chat" />;
 
   return (
     <>

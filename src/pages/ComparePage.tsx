@@ -4,6 +4,8 @@ import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { Avatar } from '../components/Avatar';
+import { useSpecialFocus } from '../context/SpecialFocusContext';
+import { SpecialFocusBlocked } from '../components/SpecialFocusPanel';
 import { firstName, formatDuration, plural } from '../lib/format';
 import type { LeaderboardRow, Range } from '../types';
 
@@ -51,6 +53,7 @@ function summaryText(
 export function ComparePage() {
   const { user } = useAuth();
   const { lastCompletedAt, notify } = useStudy();
+  const specialFocus = useSpecialFocus();
   const [range, setRange] = useState<Range>('week');
   const [metric, setMetric] = useState<'focus' | 'tasks'>('focus');
   const [rows, setRows] = useState<LeaderboardRow[]>([]);
@@ -116,6 +119,8 @@ export function ComparePage() {
         : `${row.displayName} ${row.tasksDone} ${plural(row.tasksDone, 'task')}`,
     )
     .join(', ')}`;
+
+  if (!specialFocus.allows('compare')) return <SpecialFocusBlocked feature="Leaderboard" />;
 
   return (
     <>

@@ -4,6 +4,7 @@ import { LoaderCircle } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 import { PomodoroProvider } from './context/PomodoroContext';
+import { SpecialFocusProvider } from './context/SpecialFocusContext';
 import { Brand } from './components/Logo';
 import { AppShell } from './components/AppShell';
 import { AuthPage } from './pages/AuthPage';
@@ -39,6 +40,7 @@ function AuthGate() {
 
   return (
     <SocketProvider>
+      <SpecialFocusProvider>
       <PomodoroProvider>
         <Suspense fallback={<div className="screen-loading"><p>Opening Wthme…</p></div>}>
         <Routes>
@@ -56,6 +58,7 @@ function AuthGate() {
         </Routes>
         </Suspense>
       </PomodoroProvider>
+      </SpecialFocusProvider>
     </SocketProvider>
   );
 }

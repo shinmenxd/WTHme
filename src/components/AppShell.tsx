@@ -28,6 +28,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useNotice } from '../context/PomodoroContext';
+import { useSpecialFocus } from '../context/SpecialFocusContext';
 import { unlockAudio } from '../lib/chime';
 import { Brand } from './Logo';
 import { Avatar } from './Avatar';
@@ -58,6 +59,7 @@ export function AppShell() {
     stopVoice,
   } = useSocket();
   const { notice, dismissNotice } = useNotice();
+  const specialFocus = useSpecialFocus();
   const location = useLocation();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
@@ -84,6 +86,11 @@ export function AppShell() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
   );
+
+  // Special Focus Mode: blocked calls are declined quietly, no ring UI.
+  useEffect(() => {
+    if (incomingCall && !specialFocus.allows('calls')) declineIncomingCall();
+  }, [incomingCall, specialFocus, declineIncomingCall]);
 
   useEffect(() => {
     const unlock = () => unlockAudio();
@@ -137,14 +144,18 @@ export function AppShell() {
             <Users size={17} />
             <span>Rooms</span>
           </NavLink>
-          <NavLink to="/chat" className={navClass}>
-            <MessageCircle size={17} />
-            <span>Chat</span>
-          </NavLink>
-          <NavLink to="/compare" className={navClass}>
-            <Trophy size={17} />
-            <span>Compare</span>
-          </NavLink>
+          {specialFocus.allows('privateChat') && (
+            <NavLink to="/chat" className={navClass}>
+              <MessageCircle size={17} />
+              <span>Chat</span>
+            </NavLink>
+          )}
+          {specialFocus.allows('compare') && (
+            <NavLink to="/compare" className={navClass}>
+              <Trophy size={17} />
+              <span>Compare</span>
+            </NavLink>
+          )}
           <NavLink to="/learning" className={navClass}>
             <BookOpen size={17} />
             <span>Learning</span>
@@ -157,6 +168,18 @@ export function AppShell() {
               <WifiOff size={14} />
               <span>Reconnecting</span>
             </span>
+          )}
+          {specialFocus.active && (
+            <button
+              type="button"
+              className="special-focus-pill"
+              onClick={specialFocus.exit}
+              title="Special Focus Mode is on. Tap to exit."
+            >
+              <span className="special-focus-pill-dot" aria-hidden="true" />
+              Special Focus
+              <X size={13} aria-hidden="true" />
+            </button>
           )}
           <button
             type="button"
@@ -215,7 +238,7 @@ export function AppShell() {
         {user.isAdmin && <Link to="/admin">Reports</Link>}
       </footer>
 
-      {shownNotice && (
+      {shownNotice && (specialFocus.allows('notifications') || shownNotice.tone === 'error') && (
         <div
           className={`toast toast-${shownNotice.tone}${noticeLeaving ? ' is-leaving' : ''}`}
           role="status"
@@ -275,7 +298,7 @@ export function AppShell() {
         </div>
       )}
 
-      {incomingCall && (
+      {incomingCall && specialFocus.allows('calls') && (
         <div className="incoming-backdrop">
           <section
             className="incoming-card glass-panel"

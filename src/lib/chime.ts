@@ -1,5 +1,11 @@
 let audioContext: AudioContext | null = null;
 let soundsEnabled = true;
+let specialFocusMute = false;
+
+/** Special Focus Mode can silence chimes without touching profile settings. */
+export function setSpecialFocusMute(muted: boolean): void {
+  specialFocusMute = muted;
+}
 
 /** Timer sounds toggle from profile settings. Local-only, on by default. */
 export function setSoundsEnabled(enabled: boolean): void {
@@ -30,7 +36,7 @@ export function unlockAudio(): void {
 type Note = { frequency: number; at: number; gain: number; decay: number };
 
 function playNotes(notes: Note[]): void {
-  if (!soundsEnabled) return;
+  if (!soundsEnabled || specialFocusMute) return;
   const ctx = getContext();
   if (!ctx) return;
   try {

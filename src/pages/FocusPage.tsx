@@ -48,6 +48,8 @@ import type { DailyStat, Dashboard, DirectoryUser, RoomSummary, Task } from '../
 import { useStartStopPulse } from '../lib/pulse';
 import { AppIcon } from '../components/AppIcon';
 import { Avatar } from '../components/Avatar';
+import { SpecialFocusCard } from '../components/SpecialFocusPanel';
+import { useSpecialFocus } from '../context/SpecialFocusContext';
 
 const MODES: { id: TimerMode; label: string }[] = [
   { id: 'focus', label: 'Focus' },
@@ -489,6 +491,7 @@ function StopwatchCard({
 export function FocusPage() {
   const { user } = useAuth();
   const { lobby, directory } = useSocket();
+  const specialFocus = useSpecialFocus();
   const {
     mode,
     remaining,
@@ -700,7 +703,9 @@ export function FocusPage() {
         </div>
       </div>
 
-      <div className="focus-grid">
+      <SpecialFocusCard />
+
+      <div className={`focus-grid${specialFocus.active && specialFocus.prefs.minimalTimer ? ' is-minimal' : ''}`}>
         <div className="focus-col">
           <section className={`timer-card mode-${mode}`} aria-label="Pomodoro timer">
             <div className="timer-top">
@@ -897,7 +902,9 @@ export function FocusPage() {
                 phase without logging anything.
               </p>
 
-              <FocusingNowStrip directory={directory} selfId={user.id} />
+              {specialFocus.allows('presenceFeed') && (
+                <FocusingNowStrip directory={directory} selfId={user.id} />
+              )}
 
               <p className="timer-cycle-note">
                 {mode === 'long'
@@ -907,12 +914,14 @@ export function FocusPage() {
             </div>
           </section>
 
+          {specialFocus.allows('trackingDisplay') && (
           <StopwatchCard
             stopwatch={stopwatch}
             openTasks={openTasks}
             onStart={startStopwatch}
             onStop={stopStopwatch}
           />
+          )}
 
           <section className="card tasks-card" aria-labelledby="tasks-heading">
             <div className="card-head">

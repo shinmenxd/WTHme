@@ -98,3 +98,35 @@ test('a custom 50 minute preset early finish at 12m 34s logs 754 seconds', () =>
   const remaining = duration - 754;
   assert.equal(focusElapsedSeconds(duration, remaining), 754);
 });
+
+import {
+  SPECIAL_FOCUS_DEFAULTS,
+  SPECIAL_FOCUS_OPTIONS,
+  normalizeSpecialFocusPrefs,
+  specialFocusStorageKey,
+} from '../src/lib/specialFocus.ts';
+
+test('special focus defaults are a strict preset', () => {
+  assert.equal(SPECIAL_FOCUS_DEFAULTS.calls, false);
+  assert.equal(SPECIAL_FOCUS_DEFAULTS.notifications, false);
+  assert.equal(SPECIAL_FOCUS_DEFAULTS.roomChat, false);
+  assert.equal(SPECIAL_FOCUS_DEFAULTS.privateChat, false);
+  assert.equal(SPECIAL_FOCUS_DEFAULTS.minimalTimer, true);
+});
+
+test('special focus prefs keep user choices and ignore junk', () => {
+  const prefs = normalizeSpecialFocusPrefs({ calls: true, sounds: true, bogus: true, roomChat: 'yes' });
+  assert.equal(prefs.calls, true);
+  assert.equal(prefs.sounds, true);
+  assert.equal(prefs.roomChat, false);
+  assert.equal('bogus' in prefs, false);
+  assert.deepEqual(normalizeSpecialFocusPrefs(null), SPECIAL_FOCUS_DEFAULTS);
+  assert.deepEqual(normalizeSpecialFocusPrefs('nope'), SPECIAL_FOCUS_DEFAULTS);
+});
+
+test('every special focus option maps to a real preference', () => {
+  for (const option of SPECIAL_FOCUS_OPTIONS) {
+    assert.equal(typeof SPECIAL_FOCUS_DEFAULTS[option.key], 'boolean', option.key);
+  }
+  assert.equal(specialFocusStorageKey(7), 'wthme-special-focus-7');
+});
