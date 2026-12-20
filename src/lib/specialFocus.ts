@@ -11,7 +11,7 @@ export type SpecialFocusPrefs = {
   voicePrompts: boolean;
   /** Show leaderboard / compare. */
   compare: boolean;
-  /** Show friends' live activity (focusing-now strip, room presence). */
+  /** Show friends' live activity (room presence). */
   presenceFeed: boolean;
   /** Play chimes and sounds. */
   sounds: boolean;

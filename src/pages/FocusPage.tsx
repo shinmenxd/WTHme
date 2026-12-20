@@ -44,10 +44,9 @@ import {
   timeOfDayGreeting,
   weekdayShort,
 } from '../lib/format';
-import type { DailyStat, Dashboard, DirectoryUser, RoomSummary, Task } from '../types';
+import type { DailyStat, Dashboard, RoomSummary, Task } from '../types';
 import { useStartStopPulse } from '../lib/pulse';
 import { AppIcon } from '../components/AppIcon';
-import { Avatar } from '../components/Avatar';
 import { SpecialFocusCard } from '../components/SpecialFocusPanel';
 import { useSpecialFocus } from '../context/SpecialFocusContext';
 
@@ -161,52 +160,6 @@ function TimerVisual({
     </div>
   );
 }
-
-
-/** Live "who is studying right now" strip, from real presence data. */
-const FocusingNowStrip = memo(function FocusingNowStrip({
-  directory,
-  selfId,
-}: {
-  directory: DirectoryUser[];
-  selfId: number;
-}) {
-  const people = directory.filter(
-    (person) =>
-      person.userId !== selfId &&
-      person.online &&
-      (person.status?.kind === 'focus' || person.status?.kind === 'tracking'),
-  );
-  const shown = people.slice(0, 6);
-  return (
-    <div className="focusing-now" aria-label="People focusing now">
-      <span className="focusing-now-label">
-        {people.length > 0 ? `${people.length} focusing now` : 'No one else is focusing yet'}
-      </span>
-      {people.length > 0 ? (
-        <span className="focusing-now-avatars">
-          {shown.map((person) => (
-            <span
-              key={person.userId}
-              className="focusing-now-person"
-              title={`${person.displayName}${person.status?.taskTitle ? ` · ${person.status.taskTitle}` : ''}`}
-            >
-              <Avatar userId={person.userId} name={person.displayName} avatar={person.avatar} size="sm" />
-              <span className="focusing-now-dot" aria-hidden="true" />
-            </span>
-          ))}
-          {people.length > shown.length && (
-            <span className="focusing-now-more">+{people.length - shown.length}</span>
-          )}
-        </span>
-      ) : (
-        <Link to="/rooms" className="focusing-now-link">
-          Open a room
-        </Link>
-      )}
-    </div>
-  );
-});
 
 const StatsCard = memo(function StatsCard({ dashboard }: { dashboard: Dashboard | null }) {
   const stats = [
@@ -490,7 +443,7 @@ function StopwatchCard({
 
 export function FocusPage() {
   const { user } = useAuth();
-  const { lobby, directory } = useSocket();
+  const { lobby } = useSocket();
   const specialFocus = useSpecialFocus();
   const {
     mode,
@@ -901,10 +854,6 @@ export function FocusPage() {
                 Finish a block early and log the exact time you focused. Skip moves to the next
                 phase without logging anything.
               </p>
-
-              {specialFocus.allows('presenceFeed') && (
-                <FocusingNowStrip directory={directory} selfId={user.id} />
-              )}
 
               <p className="timer-cycle-note">
                 {mode === 'long'
