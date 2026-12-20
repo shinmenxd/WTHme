@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Wthme — Focus together</title>
   <meta name="description" content="Download Wthme, a shared Pomodoro study app with study rooms, chat, voice calls, screen sharing and a learning log.">
-  <meta name="theme-color" content="#134735">
+  <meta name="theme-color" content="#1e4634">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
   <meta property="og:title" content="Wthme — Focus together">
   <meta property="og:description" content="Shared Pomodoro study rooms, chat, voice calls, screen sharing and a learning log.">
@@ -21,220 +21,179 @@
   <header class="site-header">
     <nav class="nav wrap" aria-label="Main navigation">
       <a class="brand" href="#top" aria-label="Wthme home">
-        <img src="assets/logo.webp" alt="" width="42" height="42">
+        <img src="assets/logo.webp" alt="" width="32" height="32">
         <span>Wthme</span>
       </a>
       <div class="nav-links">
-        <a href="#download">Download</a>
         <a href="#features">Features</a>
         <a href="#privacy">Privacy</a>
         <a href="https://github.com/shinmenxd/wthme">GitHub</a>
       </div>
-      <a class="nav-download" href="#download">Get the app</a>
+      <a class="nav-download" href="#download">Download</a>
     </nav>
   </header>
 
   <main id="main">
+    <!-- Hero -->
     <section class="hero wrap" id="top">
-      <div class="hero-copy">
-        <p class="eyebrow">Focus together</p>
-        <h1>Study in the same room, even from different places.</h1>
-        <p class="lede">Wthme is a shared Pomodoro study app with study rooms, chat, voice calls, screen sharing and a learning log that shows where your time actually went.</p>
+      <img class="hero-logo" src="assets/logo.webp" alt="Wthme logo" width="72" height="72">
+      <h1>Focus together,<br>from anywhere.</h1>
+      <p class="lede">A shared Pomodoro study app — rooms, chat, voice calls and a learning log that shows where your time actually went.</p>
 
-        <div class="hero-actions" aria-live="polite">
-          <div id="primary-download" class="primary-download">
-            <a class="button button-primary" href="#download">Download Wthme</a>
-          </div>
-          <a class="button button-secondary" href="#features">See how it works</a>
+      <div class="download-box" id="download">
+        <p class="download-label" id="platform-label">Choose your device</p>
+        <div class="platform-tabs" role="tablist" aria-labelledby="platform-label">
+          <button class="platform-tab" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="true" data-platform-tab="windows">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM12 4.2 21 3v8.5h-9zM3 12.5h7.5v7.1L3 18.5zM12 12.5h9V21l-9-1.2z"/></svg>
+            <span>Windows</span>
+          </button>
+          <button class="platform-tab" role="tab" id="tab-macos" aria-controls="panel-macos" aria-selected="false" tabindex="-1" data-platform-tab="macos">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.05 12.54c-.03-2.89 2.36-4.27 2.47-4.34-1.35-1.97-3.44-2.24-4.18-2.27-1.78-.18-3.47 1.05-4.37 1.05-.9 0-2.29-1.02-3.77-1-1.94.03-3.72 1.13-4.72 2.86-2.01 3.49-.51 8.66 1.45 11.5.96 1.39 2.1 2.95 3.6 2.89 1.45-.06 2-.93 3.74-.93s2.24.93 3.76.9c1.55-.02 2.54-1.41 3.49-2.8 1.1-1.61 1.55-3.17 1.58-3.25-.04-.02-3.03-1.16-3.05-4.61ZM14.16 4.06c.8-.97 1.34-2.32 1.19-3.66-1.15.05-2.55.77-3.38 1.74-.74.86-1.39 2.23-1.22 3.55 1.29.1 2.6-.65 3.41-1.63Z"/></svg>
+            <span>macOS</span>
+          </button>
+          <button class="platform-tab" role="tab" id="tab-linux" aria-controls="panel-linux" aria-selected="false" tabindex="-1" data-platform-tab="linux">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c-2.9 0-4.6 2.3-4.6 5.1 0 1.5.4 2.7.4 4 0 1.6-.6 2.4-1.3 3.6-.5.9-1.2 1.9-1.2 3 0 .5.3.9.8 1-.6.5-1.4 1.1-1.4 1.8 0 .8 1 1.2 2.1 1.2.6 0 1.2-.1 1.8-.3.5.5 1.3.8 2.4.8s1.9-.3 2.4-.8c.6.2 1.2.3 1.8.3 1.1 0 2.1-.4 2.1-1.2 0-.7-.8-1.3-1.4-1.8.5-.1.8-.5.8-1 0-1.1-.7-2.1-1.2-3-.7-1.2-1.3-2-1.3-3.6 0-1.3.4-2.5.4-4 0-2.8-1.7-5.1-4.6-5.1Zm-2 5.2a1.15 1.15 0 1 1 2.3 0 1.15 1.15 0 0 1-2.3 0Zm4 0a1.15 1.15 0 1 1 2.3 0 1.15 1.15 0 0 1-2.3 0ZM12 10.2c.8 0 1.5.5 1.5 1.1 0 .8-.8 1.4-1.5 1.4s-1.5-.6-1.5-1.4c0-.6.7-1.1 1.5-1.1Z"/></svg>
+            <span>Linux</span>
+          </button>
         </div>
-        <p class="release-line"><span data-release-version>Version 1.3.0</span> · Free and open source · Windows, macOS and Linux</p>
 
-        <ul class="hero-points">
-          <li>See who is studying and what they are running</li>
-          <li>Timers keep going in the background</li>
-          <li>Tracking stays off until you allow it</li>
-        </ul>
+        <div class="platform-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" data-platform-panel="windows">
+          <div class="download-actions">
+            <a class="button button-primary" data-asset="win-setup" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-win-x64-setup.exe">
+              Download for Windows <span data-asset-size>103 MB</span>
+            </a>
+          </div>
+          <p class="panel-note">64-bit Windows. First open may warn because the build is not code-signed yet — choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+        </div>
+
+        <div class="platform-panel" role="tabpanel" id="panel-macos" aria-labelledby="tab-macos" data-platform-panel="macos" hidden>
+          <div class="download-actions">
+            <a class="button button-primary" data-asset="mac-arm64" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-mac-arm64.dmg">
+              Apple Silicon <span data-asset-size>114 MB</span>
+            </a>
+          </div>
+          <p class="panel-note">For M1 and newer Macs. <a data-asset="mac-x64" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-mac-x64.dmg">Intel Mac? Download here (<span data-asset-size>119 MB</span>)</a>. First open may warn because the build is not code-signed yet — right-click Wthme, choose <strong>Open</strong>, then confirm.</p>
+        </div>
+
+        <div class="platform-panel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" data-platform-panel="linux" hidden>
+          <div class="download-actions">
+            <a class="button button-primary" data-asset="linux-appimage" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-linux-x86_64.AppImage">
+              Download AppImage <span data-asset-size>119 MB</span>
+            </a>
+          </div>
+          <p class="panel-note">64-bit Linux. Make the AppImage executable before opening it.</p>
+        </div>
+
+        <p class="release-line"><span data-release-version>Version 1.3.0</span> · Free and open source · <a href="https://github.com/shinmenxd/wthme/releases/latest">All downloads and release notes</a></p>
       </div>
 
-      <figure class="hero-shot">
-        <img src="assets/room.webp" alt="A Wthme study room showing live member activity, room chat, a typing indicator and the focus timer" width="1440" height="900">
-        <figcaption>A study room with live presence, chat and a shared focus timer.</figcaption>
+      <figure class="shot shot-hero">
+        <div class="shot-frame">
+          <div class="shot-bar" aria-hidden="true"><span></span><span></span><span></span><em>Evening study room</em></div>
+          <img src="assets/room.webp" alt="A Wthme study room: members with live activity, voice call card, room chat with a typing indicator and a shared focus timer" width="1600" height="1240" fetchpriority="high">
+        </div>
+        <figcaption>See who is studying, what they are running, and for how long — live.</figcaption>
       </figure>
     </section>
 
-    <section class="section download-section" id="download">
-      <div class="wrap">
-        <div class="section-heading">
-          <p class="eyebrow">Download</p>
-          <h2>Pick the build for your computer.</h2>
-          <p>The desktop app includes the interface, local server and database. You do not need Node.js or a separate setup to use it on your own computer.</p>
-        </div>
-
-        <div class="download-grid">
-          <article class="download-card" data-platform-card="windows">
-            <div class="platform-mark" aria-hidden="true">Win</div>
-            <h3>Windows</h3>
-            <p>Use the setup file for a normal install, or the portable file if you do not want to install anything.</p>
-            <div class="download-options">
-              <a class="button button-primary" data-asset="win-setup" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-win-x64-setup.exe">Download setup <span data-asset-size>103 MB</span></a>
-              <a class="button button-secondary" data-asset="win-portable" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-win-x64-portable.exe">Portable version <span data-asset-size>94 MB</span></a>
-            </div>
-            <p class="card-note">64-bit Windows</p>
-          </article>
-
-          <article class="download-card" data-platform-card="macos">
-            <div class="platform-mark" aria-hidden="true">Mac</div>
-            <h3>macOS</h3>
-            <p>Choose Apple Silicon for M1, M2, M3 and newer Macs. Choose Intel for older Macs.</p>
-            <div class="download-options">
-              <a class="button button-primary" data-asset="mac-arm64" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-mac-arm64.dmg">Apple Silicon <span data-asset-size>114 MB</span></a>
-              <a class="button button-secondary" data-asset="mac-x64" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-mac-x64.dmg">Intel <span data-asset-size>119 MB</span></a>
-            </div>
-            <p class="card-note">DMG installer</p>
-          </article>
-
-          <article class="download-card" data-platform-card="linux">
-            <div class="platform-mark" aria-hidden="true">Linux</div>
-            <h3>Linux</h3>
-            <p>Use the AppImage on most distributions, or the DEB package on Ubuntu and Debian.</p>
-            <div class="download-options">
-              <a class="button button-primary" data-asset="linux-appimage" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-linux-x86_64.AppImage">Download AppImage <span data-asset-size>119 MB</span></a>
-              <a class="button button-secondary" data-asset="linux-deb" href="https://github.com/shinmenxd/wthme/releases/download/v1.3.0/Wthme-1.3.0-linux-amd64.deb">DEB package <span data-asset-size>93 MB</span></a>
-            </div>
-            <p class="card-note">64-bit Linux</p>
-          </article>
-        </div>
-
-        <div class="install-note">
-          <div>
-            <h3>First-open warning</h3>
-            <p>The builds are not code-signed yet, so your computer may warn you the first time you open Wthme. That warning is expected for now.</p>
-          </div>
-          <ul>
-            <li><strong>Windows:</strong> choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
-            <li><strong>macOS:</strong> right-click Wthme, choose <strong>Open</strong>, then confirm.</li>
-            <li><strong>Linux AppImage:</strong> make the file executable before opening it.</li>
-          </ul>
-        </div>
-
-        <p class="all-releases">Looking for checksums, update files or release notes? <a href="https://github.com/shinmenxd/wthme/releases/latest">Open the latest GitHub release</a>.</p>
-      </div>
-    </section>
-
+    <!-- Features -->
     <section class="section wrap" id="features">
       <div class="section-heading">
-        <p class="eyebrow">What is inside</p>
-        <h2>A timer that knows you are not studying alone.</h2>
-        <p>Wthme keeps the round, the people and the record in one place, without turning every study session into another noisy chat app.</p>
+        <h2>Everything a study session needs. Nothing it doesn’t.</h2>
       </div>
 
       <div class="feature-row">
-        <figure>
-          <img src="assets/focus.webp" alt="Wthme focus page with a 25 minute Pomodoro timer, running stopwatch, tasks and weekly stats" width="1440" height="900" loading="lazy">
-        </figure>
-        <div>
-          <p class="feature-number">01</p>
-          <h3>Pomodoro, stopwatch and tasks</h3>
-          <p>Use a focus round when you want structure, or start the count-up stopwatch for reading, revision and anything else. Stop it and the time is logged against the activity or task.</p>
-          <p>Start and stop play a short chime with a small pulse animation, including when someone else in your room starts or stops. Sounds can be switched off.</p>
+        <div class="feature-copy">
+          <p class="feature-kicker">Timer</p>
+          <h3>Pomodoro, stopwatch, tasks</h3>
+          <p>Run a focus round, or start the count-up stopwatch for reading and revision. Stop it and the time is logged against the activity. Start and stop chime softly — including when someone in your room starts theirs.</p>
         </div>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="assets/focus.webp" alt="Wthme focus page with a 25 minute timer ring, a running stopwatch tracking Maths revision, tasks and weekly stats" width="1600" height="1240" loading="lazy">
+          </div>
+        </figure>
       </div>
 
       <div class="feature-row reverse">
-        <figure>
-          <img src="assets/room.webp" alt="Wthme room showing members tracking GTA 5 and Maths revision, room chat and a typing indicator" width="1440" height="900" loading="lazy">
-        </figure>
-        <div>
-          <p class="feature-number">02</p>
-          <h3>Rooms that show who is doing what</h3>
-          <p>Members can share a live status such as “Focusing on Maths · 12:04 left” or “Tracking GTA 5 · 24:31”, with the app or game logo beside it.</p>
-          <p>Room chat shows who is typing, with their photo and animated dots. Voice calls and screen sharing are built in, with quality choices that stay light on your computer by default.</p>
+        <div class="feature-copy">
+          <p class="feature-kicker">Rooms</p>
+          <h3>Study rooms that feel occupied</h3>
+          <p>Members share a live status — “Focusing on Physics · 11:47 left”, “Tracking GTA 5 · 24:31” — with the app logo beside it. Chat shows who is typing. Voice calls and screen sharing are built in, light on your computer by default.</p>
         </div>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="assets/room.webp" alt="Wthme room showing four members with live statuses, room chat and a typing indicator" width="1600" height="1240" loading="lazy">
+          </div>
+        </figure>
       </div>
 
       <div class="feature-row">
-        <figure>
-          <img src="assets/learning.webp" alt="Wthme learning log with entries, app and website logos, time-by-tool bars and weekly charts" width="1440" height="900" loading="lazy">
-        </figure>
-        <div>
-          <p class="feature-number">03</p>
-          <h3>A learning log you can read at a glance</h3>
-          <p>Time is grouped by day, tool, website and topic. Entries carry the app, game or website logo, so the day does not turn into a wall of plain text.</p>
-          <p>You can rename or delete an entry, but recorded minutes cannot be quietly edited later.</p>
+        <div class="feature-copy">
+          <p class="feature-kicker">Learning log</p>
+          <h3>Where did the day go?</h3>
+          <p>Time grouped by day, tool, website and topic, each entry carrying its app or site logo. Rename or delete entries freely — recorded minutes can’t be quietly edited later.</p>
         </div>
+        <figure class="shot">
+          <div class="shot-frame">
+            <img src="assets/learning.webp" alt="Wthme learning log with weekly totals, a day chart, time by tool and website, and topics learned" width="1600" height="1240" loading="lazy">
+          </div>
+        </figure>
       </div>
 
-      <div class="feature-grid">
+      <div class="card-grid">
         <article>
           <h3>Special Focus Mode</h3>
-          <p>Choose which parts stay on — calls, chat, notifications, leaderboard, sounds or a minimal timer view — and hide the rest until you switch it off.</p>
+          <p>Choose what stays on — calls, chat, notifications, sounds, a minimal timer — and hide the rest.</p>
         </article>
         <article>
-          <h3>Background running</h3>
-          <p>Close the tab and the stopwatch resumes with the right elapsed time. The desktop app hides to the system tray instead of quitting.</p>
+          <h3>Runs in the background</h3>
+          <p>Close the tab and the stopwatch keeps counting. The desktop app hides to the tray instead of quitting.</p>
         </article>
         <article>
-          <h3>Your picture, glass panels</h3>
-          <p>Add your own background picture and the app becomes translucent glass over it. The picture stays on your device.</p>
+          <h3>Light on your computer</h3>
+          <p>No heavy animation libraries, smooth at 60fps, screen sharing defaults to a lighter quality.</p>
         </article>
         <article>
-          <h3>Light on the computer</h3>
-          <p>The interface is built to stay smooth without heavy animation libraries, and screen sharing defaults to a lighter quality.</p>
+          <h3>Local or shared</h3>
+          <p>Use it on your own computer as-is, or host one small server so friends meet in the same rooms.</p>
         </article>
       </div>
 
-      <figure class="wide-shot">
-        <img src="assets/glass.webp" alt="Wthme focus page as translucent glass panels over a custom mountain background picture" width="1440" height="900" loading="lazy">
-        <figcaption>Optional background picture with translucent glass panels.</figcaption>
+      <figure class="shot shot-wide">
+        <div class="shot-frame">
+          <img src="assets/glass.webp" alt="Wthme as translucent glass panels over a custom dusk mountain background picture" width="1600" height="1240" loading="lazy">
+        </div>
+        <figcaption>Add your own background picture and the whole app turns to glass. The picture never leaves your device.</figcaption>
       </figure>
     </section>
 
-    <section class="section privacy-section" id="privacy">
+    <!-- Privacy -->
+    <section class="section privacy" id="privacy">
       <div class="wrap privacy-grid">
         <div>
-          <p class="eyebrow">Tracking and privacy</p>
+          <p class="feature-kicker">Tracking and privacy</p>
           <h2>Nothing is tracked until you allow it.</h2>
-          <p>Automatic tracking is optional. A Windows helper can record the app you are using, and a browser extension can record the website in your active tab. Both stay off until you turn them on.</p>
-          <p>By default, Wthme receives the app or site name and the duration. It does not need your window titles, page content or keystrokes. Counting pauses when you are idle.</p>
+          <p>Automatic tracking is optional: a Windows helper can record the app you are using, a browser extension the site in your active tab. Both stay off until you turn them on, and counting pauses when you are idle.</p>
+          <p>By default Wthme receives only the app or site name and the duration — no window titles, page content or keystrokes.</p>
         </div>
-        <div class="privacy-card">
-          <h3>Your choices stay yours</h3>
-          <ul>
-            <li>Auto-tracking is off until you tap Allow.</li>
-            <li>Sharing your activity with a room is a separate choice.</li>
-            <li>Without permission, the server does not save tracker entries.</li>
-            <li>Auto-tracked entries can be deleted one by one or all at once.</li>
-            <li>Public stats show numbers only, never chats, tasks, email or tokens.</li>
-          </ul>
-          <img src="assets/settings.webp" alt="Wthme settings with background picture options and privacy toggle switches" width="1440" height="900" loading="lazy">
-        </div>
+        <ul class="check-list">
+          <li>Auto-tracking is off until you tap Allow</li>
+          <li>Sharing your activity with a room is a separate choice</li>
+          <li>Without permission, the server saves no tracker entries</li>
+          <li>Delete auto-tracked entries one by one, or all at once</li>
+          <li>Public stats show numbers only — never chats, tasks or email</li>
+        </ul>
       </div>
     </section>
 
-    <section class="section wrap local-shared">
-      <div class="section-heading">
-        <p class="eyebrow">Before you install</p>
-        <h2>Local app or shared server?</h2>
-      </div>
-      <div class="two-columns">
-        <article>
-          <h3>On your own computer</h3>
-          <p>The downloaded app runs locally, with your account and study data in your computer’s app-data folder. This is the simplest way to try Wthme.</p>
-        </article>
-        <article>
-          <h3>With friends in the same rooms</h3>
-          <p>For everyone to meet in the same Wthme, one person or a small server needs to host it. Friends can then open that server in a browser or connect the desktop app to it.</p>
-          <p><a href="https://github.com/shinmenxd/wthme#deploy-a-shared-server">Read the shared-server setup</a></p>
-        </article>
-      </div>
-    </section>
-
-    <section class="final-download wrap">
-      <img src="assets/logo.webp" alt="" width="76" height="76">
+    <!-- Final CTA -->
+    <section class="final wrap">
+      <img src="assets/logo.webp" alt="" width="64" height="64">
       <h2>Start the next round together.</h2>
-      <p>Download Wthme for your computer, or look through the source first. It is free and open source.</p>
-      <div class="hero-actions centered">
-        <a class="button button-primary" href="#download">Choose a download</a>
+      <p>Free and open source, for Windows, macOS and Linux.</p>
+      <div class="download-actions centered">
+        <a class="button button-primary" href="#download">Choose your device</a>
         <a class="button button-secondary" href="https://github.com/shinmenxd/wthme">View on GitHub</a>
       </div>
     </section>
@@ -242,10 +201,10 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <div class="brand footer-brand">
-        <img src="assets/logo.webp" alt="" width="36" height="36">
+      <a class="brand" href="#top">
+        <img src="assets/logo.webp" alt="" width="28" height="28">
         <span>Wthme</span>
-      </div>
+      </a>
       <p><span data-release-version>Version 1.3.0</span> · MIT License</p>
       <div class="footer-links">
         <a href="https://github.com/shinmenxd/wthme">GitHub</a>
