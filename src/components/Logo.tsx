@@ -1,10 +1,16 @@
 export function Brand() {
   return (
     <span className="brand">
-      <span className="brand-mark" aria-hidden="true">
-        <img src="/logo.png" alt="" />
-      </span>
-      <span className="brand-word">Wthme</span>
+      <img
+        className="brand-lockup brand-lockup-light"
+        src="/brand-light.png"
+        alt="WTHme"
+      />
+      <img
+        className="brand-lockup brand-lockup-dark"
+        src="/brand-dark.png"
+        alt="WTHme"
+      />
     </span>
   );
 }

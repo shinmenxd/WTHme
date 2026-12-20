@@ -115,7 +115,17 @@ a:hover {
 }
 
 .brand img {
-  border-radius: 8px;
+  border-radius: 0;
+}
+
+.brand-lockup {
+  display: block;
+  height: 34px;
+  width: auto;
+}
+
+.brand-lockup-dark {
+  display: none;
 }
 
 .nav-links {
@@ -665,6 +675,14 @@ figcaption {
 
   .platform-tab[aria-selected="true"] {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--line-strong);
+  }
+
+  .brand-lockup-light {
+    display: none;
+  }
+
+  .brand-lockup-dark {
+    display: block;
   }
 }
 

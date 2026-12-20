@@ -845,3 +845,23 @@ html.has-custom-bg .app-footer {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* Full horizontal brand lockup (light/dark) */
+.brand-lockup {
+  display: block;
+  height: 36px;
+  width: auto;
+  object-fit: contain;
+}
+
+.brand-lockup-dark {
+  display: none;
+}
+
+html[data-theme='dark'] .brand-lockup-light {
+  display: none;
+}
+
+html[data-theme='dark'] .brand-lockup-dark {
+  display: block;
+}
