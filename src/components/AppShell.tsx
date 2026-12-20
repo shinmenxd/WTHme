@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   BookOpen,
@@ -27,7 +27,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import { useStudy } from '../context/PomodoroContext';
+import { useNotice } from '../context/PomodoroContext';
+import { unlockAudio } from '../lib/chime';
 import { Brand } from './Logo';
 import { Avatar } from './Avatar';
 import { ProfileDialog } from './ProfileDialog';
@@ -56,13 +57,43 @@ export function AppShell() {
     toggleScreenShare,
     stopVoice,
   } = useSocket();
-  const { notice, dismissNotice } = useStudy();
+  const { notice, dismissNotice } = useNotice();
+  const location = useLocation();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
+  const [shownNotice, setShownNotice] = useState(notice);
+  const [noticeLeaving, setNoticeLeaving] = useState(false);
+
+  useEffect(() => {
+    if (notice) {
+      setShownNotice(notice);
+      setNoticeLeaving(false);
+      return;
+    }
+    if (!shownNotice) return;
+    setNoticeLeaving(true);
+    const timeout = window.setTimeout(() => {
+      setShownNotice(null);
+      setNoticeLeaving(false);
+    }, 220);
+    return () => window.clearTimeout(timeout);
+    // shownNotice is read for the exit transition only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notice]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
   );
+
+  useEffect(() => {
+    const unlock = () => unlockAudio();
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -173,7 +204,9 @@ export function AppShell() {
       )}
 
       <main className="page">
-        <Outlet />
+        <div key={location.pathname} className="page-enter">
+          <Outlet />
+        </div>
       </main>
 
       <footer className="app-footer">
@@ -182,17 +215,21 @@ export function AppShell() {
         {user.isAdmin && <Link to="/admin">Reports</Link>}
       </footer>
 
-      {notice && (
-        <div className={`toast toast-${notice.tone}`} role="status" aria-live="polite">
-          {notice.tone === 'success' && <CheckCircle2 size={18} />}
-          {notice.tone === 'error' && <AlertCircle size={18} />}
-          {notice.tone === 'info' && <Info size={18} />}
-          <span className="toast-text">{notice.text}</span>
+      {shownNotice && (
+        <div
+          className={`toast toast-${shownNotice.tone}${noticeLeaving ? ' is-leaving' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          {shownNotice.tone === 'success' && <CheckCircle2 size={18} />}
+          {shownNotice.tone === 'error' && <AlertCircle size={18} />}
+          {shownNotice.tone === 'info' && <Info size={18} />}
+          <span className="toast-text">{shownNotice.text}</span>
           <button
             type="button"
             className="toast-close"
             aria-label="Dismiss message"
-            onClick={() => dismissNotice(notice.id)}
+            onClick={() => dismissNotice(shownNotice.id)}
           >
             <X size={16} />
           </button>

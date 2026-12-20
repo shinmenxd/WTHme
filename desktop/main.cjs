@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, clipboard, desktopCapturer, dialog, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -8,6 +8,8 @@ const { checkForUpdates, startAutoUpdater } = require('./updater.cjs');
 
 let mainWindow = null;
 let settingsWindow = null;
+let tray = null;
+let isQuitting = false;
 let serverProcess = null;
 let currentUrl = '';
 
@@ -176,7 +178,8 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: true,
+      // Timers, chimes and presence must keep running from the tray.
+      backgroundThrottling: false,
     },
   });
 
@@ -193,6 +196,12 @@ function createMainWindow() {
   mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => {
     const url = webContents.getURL();
     callback(permission === 'media' && isAllowedNavigation(url));
+  });
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -230,6 +239,47 @@ function openSettings() {
 function trackersFolder() {
   if (app.isPackaged) return path.join(process.resourcesPath, 'trackers');
   return path.resolve(__dirname, '..');
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    void loadApp();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+/**
+ * Closing the window keeps Wthme running in the tray so timers, presence
+ * and the local server stay alive. Quit from the tray menu (or Cmd/Ctrl+Q)
+ * to really exit. If the platform has no tray, closing quits as before.
+ */
+function createTray() {
+  try {
+    const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png'));
+    tray = new Tray(icon.resize({ width: 16, height: 16 }));
+  } catch {
+    tray = null;
+    return;
+  }
+  tray.setToolTip('Wthme — timers keep running');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open Wthme', click: showMainWindow },
+      { label: 'Server settings…', click: openSettings },
+      { type: 'separator' },
+      {
+        label: 'Quit Wthme',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+  tray.on('click', showMainWindow);
 }
 
 function buildMenu() {
@@ -298,6 +348,7 @@ if (!gotLock) {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
       mainWindow.focus();
     }
   });
@@ -320,6 +371,7 @@ if (!gotLock) {
       { useSystemPicker: true },
     );
     buildMenu();
+    createTray();
     startAutoUpdater();
     try {
       await loadApp();
@@ -333,7 +385,10 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin' && !tray) app.quit();
   });
-  app.on('before-quit', stopLocalServer);
+  app.on('before-quit', () => {
+    isQuitting = true;
+    stopLocalServer();
+  });
 }

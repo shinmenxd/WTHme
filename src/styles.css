@@ -5109,6 +5109,73 @@ ol {
   line-height: 1.5;
 }
 
+/* One-time permission prompt (auto-tracking / share activity). */
+.consent-card {
+  animation: consent-in 0.35s ease both;
+}
+
+@keyframes consent-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.consent-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.consent-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.consent-card p {
+  margin: 0 0 10px;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.consent-points {
+  margin: 0 0 16px;
+  padding-left: 18px;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.consent-actions .btn {
+  min-width: 112px;
+  height: 44px;
+  padding: 0 18px;
+  font-size: 0.9rem;
+}
+
+.consent-off-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
 .learn-link-box {
   display: flex;
   align-items: center;
@@ -7585,3 +7652,769 @@ body::before, body::after { animation: none !important; }
 .screen-quality-select { width: auto; min-height: 38px; padding: 7px 34px 7px 12px; border-radius: 999px; font-size: .86rem; }
 .call-bar-quality .screen-quality-select { min-height: 34px; max-width: 190px; }
 @media (max-width: 720px) { .call-bar-quality { display: none; } }
+
+/* ==========================================================================
+   Smoothness pass: GPU-friendly motion (transform/opacity only), watch
+   start/stop pulse, stopwatch, typing indicator, page/modal entrances.
+   The global prefers-reduced-motion block above still disables all of it.
+   ========================================================================== */
+
+/* The ring is interpolated per frame in JS now; a CSS transition on
+   stroke-dashoffset fought the 1s state tick and made it step. The wide
+   low-opacity glow circle replaces the expensive drop-shadow filter. */
+.timer-progress {
+  filter: none;
+  transition: stroke 0.3s ease;
+}
+
+.timer-progress-glow {
+  fill: none;
+  stroke: var(--glow);
+  stroke-width: 20;
+  stroke-linecap: round;
+  opacity: 0.55;
+  transition: stroke 0.3s ease;
+}
+
+.timer-visual::before {
+  filter: none;
+}
+
+/* Weekly bars grow with transform instead of animating layout height. */
+.bar-fill {
+  height: 132px;
+  transform-origin: bottom;
+  transition: transform 0.45s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+/* ---- watch start/stop pulse ---- */
+.pulse-host {
+  position: relative;
+}
+
+.pulse-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--clay);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: pulse-ring 0.7s cubic-bezier(0.22, 0.9, 0.3, 1) forwards;
+}
+
+.pulse-ring.is-stop {
+  border-color: var(--moss);
+}
+
+.pulse-ring-timer {
+  inset: 1.5%;
+  border-radius: 50%;
+}
+
+@keyframes pulse-ring {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+.timer-time.is-popped,
+.stopwatch-time.is-popped {
+  animation: time-pop 0.45s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+@keyframes time-pop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.btn-icon-swap {
+  display: inline-flex;
+  animation: icon-swap 0.3s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+@keyframes icon-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.6) rotate(-30deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+/* ---- page + overlay entrances ---- */
+.page-enter {
+  animation: page-enter 0.32s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.profile-dialog,
+.incoming-card {
+  animation: dialog-enter 0.3s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast.is-leaving {
+  animation: toast-out 0.22s ease forwards;
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+.timer-edit-panel {
+  animation: page-enter 0.25s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+/* ---- buttons ---- */
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.icon-btn {
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.15s ease;
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+/* ---- stopwatch ---- */
+.stopwatch-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stopwatch-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.stopwatch-task-select {
+  flex: 1 1 200px;
+}
+
+.stopwatch-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.stopwatch-running {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.stopwatch-time {
+  font-size: clamp(2.4rem, 6vw, 3.4rem);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.stopwatch-activity {
+  margin: 0;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.stopwatch-since {
+  display: block;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.stopwatch-mini {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.stopwatch-mini-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--clay);
+  animation: tracking-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes tracking-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.stopwatch-mini-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- presence ---- */
+.member-tile.is-away {
+  opacity: 0.72;
+}
+
+.member-status {
+  transition: color 0.25s ease;
+}
+
+.shared-progress {
+  height: 6px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.22);
+  overflow: hidden;
+}
+
+.shared-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--clay);
+  transform-origin: left;
+  will-change: transform;
+}
+
+/* ---- chat: message entrance + typing ---- */
+.chat-message {
+  animation: message-enter 0.28s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+@keyframes message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 22px 2px;
+  animation: message-enter 0.25s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+.typing-avatars {
+  display: inline-flex;
+}
+
+.typing-avatars .avatar + .avatar {
+  margin-left: -8px;
+}
+
+.typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: 16px 16px 16px 6px;
+  background: rgba(246, 239, 223, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+}
+
+.typing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.typing-label {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+/* ---- app / game / website logos ---- */
+.app-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 22%;
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(44, 49, 35, 0.08);
+  vertical-align: middle;
+}
+
+.app-icon img {
+  display: block;
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+}
+
+.app-icon-tile {
+  color: #fff7ea;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.learn-entry-app-icon {
+  border-radius: 11px;
+}
+
+.member-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.member-status-icon {
+  border-radius: 5px;
+}
+
+.stopwatch-activity-icon {
+  margin-right: 8px;
+}
+
+/* Learn bars animate with transform now, not width. */
+.learn-bar-track span {
+  width: 100%;
+  transform-origin: left;
+  transition: transform 0.45s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+/* ==========================================================================
+   Settings polish + custom background picture (glass mode)
+   When the user sets a background picture, <html> gets .has-custom-bg and
+   --user-bg-image (see src/lib/background.ts). Main surfaces turn into
+   translucent glass over the picture; without a picture nothing changes.
+   Backdrop blur is kept to main surfaces only, to stay light on the GPU.
+   ========================================================================== */
+
+/* ---- settings layout ---- */
+.settings-sub {
+  margin-bottom: 6px;
+}
+
+.settings-section-title {
+  margin: 22px 0 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.account-settings .account-block {
+  margin: 0 0 14px;
+}
+
+.account-block .field-hint {
+  margin: 2px 0 12px;
+  line-height: 1.55;
+}
+
+.setting-list {
+  display: grid;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 2px;
+  cursor: pointer;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+
+.setting-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.setting-text strong {
+  font-size: 0.95rem;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.setting-text small {
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* toggle switch */
+.switch {
+  position: relative;
+  flex: none;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch-track {
+  display: block;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-strong);
+  transition:
+    background-color 0.22s ease,
+    border-color 0.22s ease;
+}
+
+.switch-thumb {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 2px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(22, 36, 29, 0.35);
+  transition: transform 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+.switch input:checked + .switch-track {
+  border-color: var(--moss);
+  background: var(--moss);
+}
+
+.switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(20px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2.5px solid var(--moss);
+  outline-offset: 2px;
+}
+
+.switch input:disabled {
+  cursor: not-allowed;
+}
+
+.switch input:disabled + .switch-track {
+  opacity: 0.5;
+}
+
+.setting-row:has(.switch input:disabled) {
+  cursor: default;
+}
+
+/* background picture picker */
+.bg-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 7;
+  margin-bottom: 12px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-soft);
+  background-size: cover;
+  background-position: center;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  transition: border-color 0.2s ease;
+}
+
+.bg-preview.has-image {
+  border-style: solid;
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+
+/* ---- glass mode ---- */
+html.has-custom-bg {
+  --glass-surface: rgba(255, 255, 255, 0.52);
+  --glass-surface-strong: rgba(255, 255, 255, 0.72);
+  --glass-soft: rgba(255, 255, 255, 0.34);
+  --glass-border: rgba(255, 255, 255, 0.55);
+  --glass-scrim: rgba(241, 245, 238, 0.42);
+  --glass-shadow:
+    0 26px 54px -40px rgba(22, 36, 29, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+html[data-theme='dark'].has-custom-bg {
+  --glass-surface: rgba(19, 33, 28, 0.52);
+  --glass-surface-strong: rgba(19, 33, 28, 0.74);
+  --glass-soft: rgba(19, 33, 28, 0.36);
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-scrim: rgba(11, 21, 18, 0.5);
+  --glass-shadow:
+    0 30px 60px -42px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* the picture itself: a fixed layer behind everything, with a theme scrim
+   over it so text stays readable on any photo */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  background-image:
+    linear-gradient(var(--glass-scrim, transparent), var(--glass-scrim, transparent)),
+    var(--user-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+html.has-custom-bg body::after {
+  opacity: 1;
+}
+
+html.has-custom-bg body {
+  background: var(--bg);
+}
+
+/* ambient colour blobs would fight the picture (and cost GPU) */
+html.has-custom-bg .ambient {
+  opacity: 0;
+}
+
+/* main surfaces become glass */
+html.has-custom-bg .card,
+html.has-custom-bg .card.glass-card,
+html.has-custom-bg .glass-panel,
+html.has-custom-bg .auth-card,
+html.has-custom-bg .profile-dialog,
+html.has-custom-bg .chat-sidebar,
+html.has-custom-bg .room-card,
+html.has-custom-bg .member-tile,
+html.has-custom-bg .compare-hero {
+  border-color: var(--glass-border);
+  background: var(--glass-surface);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+/* dialogs and the timer sit a step more opaque, for readability */
+html.has-custom-bg .profile-dialog,
+html.has-custom-bg .auth-card {
+  background: var(--glass-surface-strong);
+}
+
+html.has-custom-bg .timer-card {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: linear-gradient(
+    150deg,
+    rgba(45, 58, 34, 0.86) 0%,
+    rgba(58, 70, 42, 0.8) 55%,
+    rgba(68, 78, 47, 0.76) 100%
+  );
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+html[data-theme='dark'].has-custom-bg .timer-card {
+  border-color: var(--glass-border);
+  background: rgba(19, 33, 28, 0.66);
+}
+
+/* header pieces */
+html.has-custom-bg .main-nav,
+html.has-custom-bg .user-chip,
+html.has-custom-bg .date-pill,
+html.has-custom-bg .icon-btn,
+html.has-custom-bg .conn-pill {
+  border-color: var(--glass-border);
+  background: var(--glass-surface);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+html.has-custom-bg .nav-link:hover {
+  background: var(--glass-soft);
+}
+
+html.has-custom-bg .user-chip-btn:hover,
+html.has-custom-bg .icon-btn:hover:not(:disabled) {
+  background: var(--glass-surface-strong);
+  border-color: var(--glass-border);
+}
+
+/* inner blocks, inputs and soft buttons: translucent, no extra blur */
+html.has-custom-bg .account-block,
+html.has-custom-bg .profile-photo-row,
+html.has-custom-bg .profile-check,
+html.has-custom-bg .text-input,
+html.has-custom-bg .btn-soft,
+html.has-custom-bg .count-chip,
+html.has-custom-bg .soft-banner,
+html.has-custom-bg .banner {
+  border-color: var(--glass-border);
+  background: var(--glass-soft);
+}
+
+html.has-custom-bg .btn-soft:hover:not(:disabled) {
+  background: var(--glass-surface);
+  border-color: var(--glass-border);
+}
+
+html.has-custom-bg .toast {
+  border-color: var(--glass-border);
+  background: var(--glass-surface-strong);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+html.has-custom-bg .app-footer {
+  color: var(--ink-soft);
+  text-shadow: 0 1px 8px var(--glass-scrim);
+}
+
+/* smooth the switch into glass */
+.card,
+.main-nav,
+.user-chip,
+.date-pill,
+.icon-btn,
+.timer-card,
+.auth-card,
+.profile-dialog {
+  transition:
+    background-color 0.35s ease,
+    border-color 0.35s ease,
+    box-shadow 0.35s ease;
+}
+
+/* honour reduced transparency: keep the picture, drop the glass effect */
+@media (prefers-reduced-transparency: reduce) {
+  html.has-custom-bg {
+    --glass-surface: rgba(255, 255, 255, 0.94);
+    --glass-surface-strong: rgba(255, 255, 255, 0.97);
+    --glass-soft: rgba(255, 255, 255, 0.9);
+    --glass-scrim: rgba(241, 245, 238, 0.78);
+  }
+
+  html[data-theme='dark'].has-custom-bg {
+    --glass-surface: rgba(19, 33, 28, 0.94);
+    --glass-surface-strong: rgba(19, 33, 28, 0.97);
+    --glass-soft: rgba(19, 33, 28, 0.9);
+    --glass-scrim: rgba(11, 21, 18, 0.8);
+  }
+
+  html.has-custom-bg .card,
+  html.has-custom-bg .glass-panel,
+  html.has-custom-bg .auth-card,
+  html.has-custom-bg .profile-dialog,
+  html.has-custom-bg .timer-card,
+  html.has-custom-bg .main-nav,
+  html.has-custom-bg .toast {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* no backdrop-filter support: lean on opacity instead */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html.has-custom-bg {
+    --glass-surface: rgba(255, 255, 255, 0.88);
+    --glass-surface-strong: rgba(255, 255, 255, 0.94);
+  }
+
+  html[data-theme='dark'].has-custom-bg {
+    --glass-surface: rgba(19, 33, 28, 0.88);
+    --glass-surface-strong: rgba(19, 33, 28, 0.94);
+  }
+}

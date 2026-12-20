@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -17,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   SkipForward,
+  Square,
   Target,
   Timer,
   Trash2,
@@ -27,7 +28,7 @@ import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { MODE_LABELS, useStudy } from '../context/PomodoroContext';
-import type { TimerMode } from '../context/PomodoroContext';
+import type { Stopwatch, TimerMode } from '../context/PomodoroContext';
 import {
   TIMER_PRESETS,
   focusElapsedSeconds,
@@ -37,12 +38,15 @@ import {
   firstName,
   formatClock,
   formatDuration,
+  formatStopwatch,
   fullDayLabel,
   plural,
   timeOfDayGreeting,
   weekdayShort,
 } from '../lib/format';
-import type { DailyStat } from '../types';
+import type { DailyStat, Dashboard, RoomSummary, Task } from '../types';
+import { useStartStopPulse } from '../lib/pulse';
+import { AppIcon } from '../components/AppIcon';
 
 const MODES: { id: TimerMode; label: string }[] = [
   { id: 'focus', label: 'Focus' },
@@ -52,6 +56,388 @@ const MODES: { id: TimerMode; label: string }[] = [
 
 const RING_RADIUS = 128;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * The timer ring. While running it interpolates with requestAnimationFrame
+ * straight onto the SVG nodes, so the ring glides instead of stepping once
+ * a second and React does not re-render for every frame.
+ */
+function TimerVisual({
+  mode,
+  running,
+  remaining,
+  totalSeconds,
+  endAt,
+  pausedMidRound,
+  round,
+}: {
+  mode: TimerMode;
+  running: boolean;
+  remaining: number;
+  totalSeconds: number;
+  endAt: number | null;
+  pausedMidRound: boolean;
+  round: number;
+}) {
+  const progressRef = useRef<SVGCircleElement | null>(null);
+  const glowRef = useRef<SVGCircleElement | null>(null);
+  const { pulseId, pulseKind } = useStartStopPulse(running);
+  const modeKicker = mode === 'focus' ? `Round ${round + 1} of 4` : MODE_LABELS[mode];
+
+  useEffect(() => {
+    const setOffset = (progress: number) => {
+      const offset = String(RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, progress))));
+      progressRef.current?.setAttribute('stroke-dashoffset', offset);
+      glowRef.current?.setAttribute('stroke-dashoffset', offset);
+    };
+
+    if (!running || endAt == null || prefersReducedMotion()) {
+      setOffset(totalSeconds > 0 ? remaining / totalSeconds : 0);
+      return;
+    }
+
+    let frame = 0;
+    const step = () => {
+      const left = Math.max(0, (endAt - Date.now()) / 1000);
+      setOffset(totalSeconds > 0 ? left / totalSeconds : 0);
+      if (left > 0) frame = window.requestAnimationFrame(step);
+    };
+    frame = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(frame);
+  }, [running, endAt, remaining, totalSeconds]);
+
+  const progress = Math.max(0, Math.min(1, remaining / totalSeconds));
+
+  return (
+    <div className={`timer-visual${running ? ' is-running' : ''}`}>
+      {pulseKind && (
+        <span key={pulseId} className={`pulse-ring pulse-ring-timer is-${pulseKind}`} aria-hidden="true" />
+      )}
+      <svg className="timer-ring" viewBox="0 0 300 300" aria-hidden="true">
+        <circle className="timer-track" cx="150" cy="150" r={RING_RADIUS} />
+        <circle
+          ref={glowRef}
+          className="timer-progress-glow"
+          cx="150"
+          cy="150"
+          r={RING_RADIUS}
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={RING_CIRCUMFERENCE * (1 - progress)}
+          transform="rotate(-90 150 150)"
+        />
+        <circle
+          ref={progressRef}
+          className="timer-progress"
+          cx="150"
+          cy="150"
+          r={RING_RADIUS}
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={RING_CIRCUMFERENCE * (1 - progress)}
+          transform="rotate(-90 150 150)"
+        />
+      </svg>
+      <div className="timer-center">
+        <span className="timer-kicker">
+          {pausedMidRound ? 'Paused · ' : ''}
+          {modeKicker}
+        </span>
+        <span
+          key={pulseId}
+          className={`timer-time${pulseKind ? ' is-popped' : ''}`}
+          role="timer"
+          aria-live="off"
+        >
+          {formatClock(remaining)}
+        </span>
+        <span className="timer-mode-name">{MODE_LABELS[mode]}</span>
+      </div>
+    </div>
+  );
+}
+
+const StatsCard = memo(function StatsCard({ dashboard }: { dashboard: Dashboard | null }) {
+  const stats = [
+    {
+      label: 'Focus time',
+      value: dashboard ? formatDuration(dashboard.todayFocusSeconds) : '—',
+      icon: <Clock size={15} />,
+    },
+    {
+      label: 'Rounds',
+      value: dashboard ? String(dashboard.todaySessions) : '—',
+      icon: <Timer size={15} />,
+    },
+    {
+      label: 'Tasks done',
+      value: dashboard ? String(dashboard.todayTasksDone) : '—',
+      icon: <ListChecks size={15} />,
+    },
+    {
+      label: 'Day streak',
+      value: dashboard ? `${dashboard.streak} ${plural(dashboard.streak, 'day')}` : '—',
+      icon: <Flame size={15} />,
+    },
+  ];
+  return (
+    <section className="card stats-card glass-card" aria-labelledby="today-heading">
+      <div className="card-head">
+        <h2 id="today-heading">Today</h2>
+        <span className="head-note">Your progress</span>
+      </div>
+      <div className="stats-grid">
+        {stats.map((stat) => (
+          <div className="stat-tile" key={stat.label}>
+            <span className="stat-label">
+              {stat.icon}
+              {stat.label}
+            </span>
+            <span className="stat-value">{stat.value}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+});
+
+const RoomsMiniCard = memo(function RoomsMiniCard({ lobby }: { lobby: RoomSummary[] }) {
+  const rooms = [...lobby]
+    .sort((a, b) => b.onlineCount - a.onlineCount || a.id - b.id)
+    .slice(0, 3);
+  return (
+    <section className="card rooms-mini-card glass-card" aria-labelledby="rooms-mini-heading">
+      <div className="card-head">
+        <h2 id="rooms-mini-heading">Rooms</h2>
+        <Link to="/rooms" className="text-link">
+          See all
+          <ChevronRight size={15} aria-hidden="true" />
+        </Link>
+      </div>
+
+      {rooms.length === 0 ? (
+        <p className="mini-empty">
+          No rooms yet. <Link to="/rooms">Create one</Link> so you and your friends have a
+          place to meet.
+        </p>
+      ) : (
+        <div className="room-mini-list">
+          {rooms.map((room) => {
+            const voiceCount = room.members.filter((member) => member.voice).length;
+            return (
+              <Link key={room.id} to={`/rooms/${room.id}`} className="room-mini">
+                <span
+                  className={`room-mini-icon${room.onlineCount > 0 ? ' is-live' : ''}`}
+                  aria-hidden="true"
+                >
+                  <Users size={19} />
+                </span>
+                <span className="room-mini-info">
+                  <span className="room-mini-name">{room.name}</span>
+                  <span className="room-mini-meta">
+                    {room.onlineCount > 0
+                      ? `${room.onlineCount} here now`
+                      : 'Empty right now'}
+                    {voiceCount > 0 && (
+                      <>
+                        <span className="dot-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <Mic size={12} aria-hidden="true" />
+                        {voiceCount === 1 ? '1 in a call' : `${voiceCount} in a call`}
+                      </>
+                    )}
+                  </span>
+                </span>
+                <ChevronRight size={18} className="room-mini-arrow" aria-hidden="true" />
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+});
+
+const WeeklyChartCard = memo(function WeeklyChartCard({
+  weekly,
+  weeklyLoading,
+}: {
+  weekly: DailyStat[];
+  weeklyLoading: boolean;
+}) {
+  const weeklyTotal = weekly.reduce((sum, day) => sum + day.seconds, 0);
+  const weeklyMax = Math.max(1, ...weekly.map((day) => day.seconds));
+  return (
+    <section className="card chart-card glass-card" aria-labelledby="weekly-heading">
+      <div className="card-head">
+        <h2 id="weekly-heading">Last 7 days</h2>
+        <span className="head-note">
+          {weeklyTotal > 0 ? `${formatDuration(weeklyTotal)} focused` : 'No focus yet'}
+        </span>
+      </div>
+
+      {weeklyLoading ? (
+        <div className="chart-loading">
+          <LoaderCircle size={18} className="spin" aria-hidden="true" />
+          <span>Loading graph…</span>
+        </div>
+      ) : (
+        <div
+          className="bar-chart"
+          role="img"
+          aria-label={`Focus time for the last 7 days: ${weekly
+            .map((day) => `${weekdayShort(day.day)} ${formatDuration(day.seconds)}`)
+            .join(', ')}`}
+        >
+          {weekly.map((day, index) => {
+            const scale = day.seconds > 0 ? Math.max(8 / 132, day.seconds / weeklyMax) : 0;
+            const isToday = index === weekly.length - 1;
+            return (
+              <div
+                key={day.day}
+                className={`bar-col${isToday ? ' is-today' : ''}`}
+                title={`${fullDayLabel(day.day)}: ${formatDuration(day.seconds)}`}
+              >
+                <div className="bar-track">
+                  <span className="bar-value">{day.seconds > 0 ? formatDuration(day.seconds) : ''}</span>
+                  <span className="bar-fill" style={{ transform: `scaleY(${scale})` }} />
+                </div>
+                <span className="bar-label">{weekdayShort(day.day)}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <p className="chart-note">Bars show the focus time you logged each day. Today is highlighted.</p>
+    </section>
+  );
+});
+
+/**
+ * Count-up stopwatch: start it for whatever you are doing, it keeps
+ * counting (even if the tab/app closes), and stopping logs the time.
+ */
+function StopwatchCard({
+  stopwatch,
+  openTasks,
+  onStart,
+  onStop,
+}: {
+  stopwatch: Stopwatch | null;
+  openTasks: Task[];
+  onStart: (activity: string, taskId: number | null) => void;
+  onStop: () => Promise<void>;
+}) {
+  const [activity, setActivity] = useState('');
+  const [taskId, setTaskId] = useState<string>('');
+  const [now, setNow] = useState(() => Date.now());
+  const { pulseId, pulseKind } = useStartStopPulse(Boolean(stopwatch));
+
+  useEffect(() => {
+    if (!stopwatch) return;
+    setNow(Date.now());
+    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(interval);
+  }, [stopwatch]);
+
+  const elapsed = stopwatch ? Math.max(0, Math.floor((now - stopwatch.startedAt) / 1000)) : 0;
+
+  const handleStart = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const chosenTask = taskId ? openTasks.find((task) => task.id === Number(taskId)) : undefined;
+    onStart(activity.trim() || chosenTask?.title || 'Focus', chosenTask?.id ?? null);
+    setActivity('');
+    setTaskId('');
+  };
+
+  return (
+    <section className="card stopwatch-card pulse-host" aria-labelledby="stopwatch-heading">
+      {pulseKind && (
+        <span key={pulseId} className={`pulse-ring is-${pulseKind}`} aria-hidden="true" />
+      )}
+      <div className="card-head">
+        <h2 id="stopwatch-heading">Stopwatch</h2>
+        <span className="head-note">Count up, log it when you stop</span>
+      </div>
+
+      {stopwatch ? (
+        <div className="stopwatch-running">
+          <span
+            key={pulseId}
+            className={`stopwatch-time${pulseKind ? ' is-popped' : ''}`}
+            role="timer"
+            aria-live="off"
+          >
+            {formatStopwatch(elapsed)}
+          </span>
+          <p className="stopwatch-activity">
+            <AppIcon name={stopwatch.activity} size={24} className="stopwatch-activity-icon" />
+            Tracking <strong>{stopwatch.activity}</strong>
+            <span className="stopwatch-since">
+              since{' '}
+              {new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(
+                stopwatch.startedAt,
+              )}{' '}
+              · keeps counting if you close the tab
+            </span>
+          </p>
+          <button type="button" className="btn btn-clay stopwatch-stop-btn" onClick={() => void onStop()}>
+            <span key="stop" className="btn-icon-swap" aria-hidden="true">
+              <Square size={16} />
+            </span>
+            Stop &amp; log time
+          </button>
+        </div>
+      ) : (
+        <form className="stopwatch-form" onSubmit={handleStart}>
+          <label className="sr-only" htmlFor="stopwatch-activity">
+            What are you doing?
+          </label>
+          <input
+            id="stopwatch-activity"
+            className="text-input"
+            type="text"
+            placeholder="What are you doing? e.g. Maths revision"
+            value={activity}
+            onChange={(event) => setActivity(event.target.value)}
+            maxLength={80}
+          />
+          <div className="stopwatch-form-row">
+            <div className="timer-task-select stopwatch-task-select">
+              <select
+                aria-label="Log the time against a task (optional)"
+                value={taskId}
+                onChange={(event) => setTaskId(event.target.value)}
+                disabled={openTasks.length === 0}
+              >
+                <option value="">Log as its own task</option>
+                {openTasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.title}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={16} aria-hidden="true" />
+            </div>
+            <button type="submit" className="btn btn-clay">
+              <span key="start" className="btn-icon-swap" aria-hidden="true">
+                <Play size={17} />
+              </span>
+              Start tracking
+            </button>
+          </div>
+          <p className="stopwatch-hint">
+            No fixed length — start now, stop when you are done, and the time lands in your
+            learning log. Room members can see what you are tracking.
+          </p>
+        </form>
+      )}
+    </section>
+  );
+}
 
 export function FocusPage() {
   const { user } = useAuth();
@@ -63,6 +449,7 @@ export function FocusPage() {
     durations,
     updateDurations,
     running,
+    endAt,
     round,
     selectedTask,
     tasks,
@@ -76,6 +463,9 @@ export function FocusPage() {
     skipTimer,
     resetTimer,
     selectTask,
+    stopwatch,
+    startStopwatch,
+    stopStopwatch,
     addTask,
     renameTask,
     setTaskDone,
@@ -125,13 +515,9 @@ export function FocusPage() {
     day: 'numeric',
   }).format(new Date());
 
-  const progress = Math.max(0, Math.min(1, remaining / totalSeconds));
   const focusElapsed =
     mode === 'focus' ? focusElapsedSeconds(durations.focus, remaining) : 0;
-  const weeklyTotal = weekly.reduce((sum, day) => sum + day.seconds, 0);
-  const weeklyMax = Math.max(1, ...weekly.map((day) => day.seconds));
   const pausedMidRound = !running && remaining < totalSeconds && remaining > 0;
-  const modeKicker = mode === 'focus' ? `Round ${round + 1} of 4` : MODE_LABELS[mode];
   const mainButtonLabel = running
     ? 'Pause'
     : pausedMidRound
@@ -145,33 +531,6 @@ export function FocusPage() {
         ? 'This is the last focus round. A long break comes next.'
         : `${3 - round} more ${plural(3 - round, 'focus round')} after this one, then a long break.`
       : `${4 - round} more ${plural(4 - round, 'focus round')} until the long break.`;
-
-  const stats = [
-    {
-      label: 'Focus time',
-      value: dashboard ? formatDuration(dashboard.todayFocusSeconds) : '—',
-      icon: <Clock size={15} />,
-    },
-    {
-      label: 'Rounds',
-      value: dashboard ? String(dashboard.todaySessions) : '—',
-      icon: <Timer size={15} />,
-    },
-    {
-      label: 'Tasks done',
-      value: dashboard ? String(dashboard.todayTasksDone) : '—',
-      icon: <ListChecks size={15} />,
-    },
-    {
-      label: 'Day streak',
-      value: dashboard ? `${dashboard.streak} ${plural(dashboard.streak, 'day')}` : '—',
-      icon: <Flame size={15} />,
-    },
-  ];
-
-  const rooms = [...lobby]
-    .sort((a, b) => b.onlineCount - a.onlineCount || a.id - b.id)
-    .slice(0, 3);
 
   const focusMinutes = Math.round(durations.focus / 60);
 
@@ -410,30 +769,15 @@ export function FocusPage() {
             )}
 
             <div className="timer-stage">
-              <div className={`timer-visual${running ? ' is-running' : ''}`}>
-                <svg className="timer-ring" viewBox="0 0 300 300" aria-hidden="true">
-                  <circle className="timer-track" cx="150" cy="150" r={RING_RADIUS} />
-                  <circle
-                    className="timer-progress"
-                    cx="150"
-                    cy="150"
-                    r={RING_RADIUS}
-                    strokeDasharray={RING_CIRCUMFERENCE}
-                    strokeDashoffset={RING_CIRCUMFERENCE * (1 - progress)}
-                    transform="rotate(-90 150 150)"
-                  />
-                </svg>
-                <div className="timer-center">
-                  <span className="timer-kicker">
-                    {pausedMidRound ? 'Paused · ' : ''}
-                    {modeKicker}
-                  </span>
-                  <span className="timer-time" role="timer" aria-live="off">
-                    {formatClock(remaining)}
-                  </span>
-                  <span className="timer-mode-name">{MODE_LABELS[mode]}</span>
-                </div>
-              </div>
+              <TimerVisual
+                mode={mode}
+                running={running}
+                remaining={remaining}
+                totalSeconds={totalSeconds}
+                endAt={endAt}
+                pausedMidRound={pausedMidRound}
+                round={round}
+              />
 
               <div className="timer-task">
                 <label htmlFor="focus-task">Working on</label>
@@ -461,7 +805,9 @@ export function FocusPage() {
 
               <div className="timer-controls">
                 <button type="button" className="btn btn-clay timer-main-btn" onClick={toggleTimer}>
-                  {running ? <Pause size={18} /> : <Play size={18} />}
+                  <span key={running ? 'pause' : 'play'} className="btn-icon-swap" aria-hidden="true">
+                    {running ? <Pause size={18} /> : <Play size={18} />}
+                  </span>
                   {mainButtonLabel}
                 </button>
                 {mode === 'focus' && (
@@ -511,6 +857,13 @@ export function FocusPage() {
               </p>
             </div>
           </section>
+
+          <StopwatchCard
+            stopwatch={stopwatch}
+            openTasks={openTasks}
+            onStart={startStopwatch}
+            onStop={stopStopwatch}
+          />
 
           <section className="card tasks-card" aria-labelledby="tasks-heading">
             <div className="card-head">
@@ -687,117 +1040,9 @@ export function FocusPage() {
         </div>
 
         <aside className="side-col">
-          <section className="card stats-card glass-card" aria-labelledby="today-heading">
-            <div className="card-head">
-              <h2 id="today-heading">Today</h2>
-              <span className="head-note">Your progress</span>
-            </div>
-            <div className="stats-grid">
-              {stats.map((stat) => (
-                <div className="stat-tile" key={stat.label}>
-                  <span className="stat-label">
-                    {stat.icon}
-                    {stat.label}
-                  </span>
-                  <span className="stat-value">{stat.value}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="card rooms-mini-card glass-card" aria-labelledby="rooms-mini-heading">
-            <div className="card-head">
-              <h2 id="rooms-mini-heading">Rooms</h2>
-              <Link to="/rooms" className="text-link">
-                See all
-                <ChevronRight size={15} aria-hidden="true" />
-              </Link>
-            </div>
-
-            {rooms.length === 0 ? (
-              <p className="mini-empty">
-                No rooms yet. <Link to="/rooms">Create one</Link> so you and your friends have a
-                place to meet.
-              </p>
-            ) : (
-              <div className="room-mini-list">
-                {rooms.map((room) => {
-                  const voiceCount = room.members.filter((member) => member.voice).length;
-                  return (
-                    <Link key={room.id} to={`/rooms/${room.id}`} className="room-mini">
-                      <span
-                        className={`room-mini-icon${room.onlineCount > 0 ? ' is-live' : ''}`}
-                        aria-hidden="true"
-                      >
-                        <Users size={19} />
-                      </span>
-                      <span className="room-mini-info">
-                        <span className="room-mini-name">{room.name}</span>
-                        <span className="room-mini-meta">
-                          {room.onlineCount > 0
-                            ? `${room.onlineCount} here now`
-                            : 'Empty right now'}
-                          {voiceCount > 0 && (
-                            <>
-                              <span className="dot-sep" aria-hidden="true">
-                                ·
-                              </span>
-                              <Mic size={12} aria-hidden="true" />
-                              {voiceCount === 1 ? '1 in a call' : `${voiceCount} in a call`}
-                            </>
-                          )}
-                        </span>
-                      </span>
-                      <ChevronRight size={18} className="room-mini-arrow" aria-hidden="true" />
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="card chart-card glass-card" aria-labelledby="weekly-heading">
-            <div className="card-head">
-              <h2 id="weekly-heading">Last 7 days</h2>
-              <span className="head-note">
-                {weeklyTotal > 0 ? `${formatDuration(weeklyTotal)} focused` : 'No focus yet'}
-              </span>
-            </div>
-
-            {weeklyLoading ? (
-              <div className="chart-loading">
-                <LoaderCircle size={18} className="spin" aria-hidden="true" />
-                <span>Loading graph…</span>
-              </div>
-            ) : (
-              <div
-                className="bar-chart"
-                role="img"
-                aria-label={`Focus time for the last 7 days: ${weekly
-                  .map((day) => `${weekdayShort(day.day)} ${formatDuration(day.seconds)}`)
-                  .join(', ')}`}
-              >
-                {weekly.map((day, index) => {
-                  const height = day.seconds > 0 ? Math.max(8, Math.round((day.seconds / weeklyMax) * 132)) : 0;
-                  const isToday = index === weekly.length - 1;
-                  return (
-                    <div
-                      key={day.day}
-                      className={`bar-col${isToday ? ' is-today' : ''}`}
-                      title={`${fullDayLabel(day.day)}: ${formatDuration(day.seconds)}`}
-                    >
-                      <div className="bar-track">
-                        <span className="bar-value">{day.seconds > 0 ? formatDuration(day.seconds) : ''}</span>
-                        <span className="bar-fill" style={{ height: `${height}px` }} />
-                      </div>
-                      <span className="bar-label">{weekdayShort(day.day)}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <p className="chart-note">Bars show the focus time you logged each day. Today is highlighted.</p>
-          </section>
+          <StatsCard dashboard={dashboard} />
+          <RoomsMiniCard lobby={lobby} />
+          <WeeklyChartCard weekly={weekly} weeklyLoading={weeklyLoading} />
         </aside>
       </div>
     </>

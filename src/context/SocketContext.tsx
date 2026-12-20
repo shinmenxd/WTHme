@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../api';
+import { playStartChime, playStopChime } from '../lib/chime';
 import { useAuth } from './AuthContext';
 import type {
   ActiveCall,
@@ -23,6 +24,14 @@ import type {
 } from '../types';
 
 type ConnectionState = 'connecting' | 'online' | 'offline' | 'replaced';
+
+export type TypingUser = {
+  userId: number;
+  displayName: string;
+  avatar: string | null;
+  /** Room the typing is happening in, or null for a direct chat with you. */
+  roomId: number | null;
+};
 
 type SocketContextValue = {
   connection: ConnectionState;
@@ -56,6 +65,8 @@ type SocketContextValue = {
   declineIncomingCall: () => void;
   sendChat: (toUserId: number, body: string) => boolean;
   sendRoomChat: (roomId: number, body: string) => boolean;
+  typingUsers: TypingUser[];
+  sendTyping: (target: { roomId: number } | { toUserId: number }, typing: boolean) => void;
   controlRoomTimer: (roomId: number, action: string, durations?: Record<string, number>) => boolean;
   subscribeChat: (listener: (message: ChatMessage) => void) => () => void;
 };
@@ -121,6 +132,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   });
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [peers, setPeers] = useState<PeerInfo[]>([]);
+  const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -145,8 +157,60 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const peerConnsRef = useRef<Map<number, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
   const chatListenersRef = useRef<Set<(message: ChatMessage) => void>>(new Set());
+  const prevRoomTimerRef = useRef<{ roomId: number; status: string } | null>(null);
+  const prevMemberKindsRef = useRef<Map<number, string>>(new Map());
+  const lastRemoteChimeRef = useRef(0);
+  const typingTimersRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => { screenQualityRef.current = screenQuality; }, [screenQuality]);
+
+  // Sound when anyone in the room starts or stops a watch: the shared room
+  // timer, or a member's own focus/break timer (their status kind flips
+  // between idle and focus/break). State is seeded silently on join so
+  // watches that were already running do not chime, and your own personal
+  // timer is skipped because it already chimes locally.
+  useEffect(() => {
+    if (!activeRoom) {
+      prevRoomTimerRef.current = null;
+      prevMemberKindsRef.current = new Map();
+      return;
+    }
+    const roomId = activeRoom.id;
+    const status = activeRoom.timer.status;
+    const kinds = new Map(activeRoom.members.map((member) => [member.userId, member.status.kind]));
+
+    if (!prevRoomTimerRef.current || prevRoomTimerRef.current.roomId !== roomId) {
+      prevRoomTimerRef.current = { roomId, status };
+      prevMemberKindsRef.current = kinds;
+      return;
+    }
+
+    let chime: 'start' | 'stop' | null = null;
+    const prevStatus = prevRoomTimerRef.current.status;
+    if (prevStatus !== 'running' && status === 'running') chime = 'start';
+    else if (prevStatus === 'running' && status !== 'running') chime = 'stop';
+
+    if (!chime) {
+      for (const [memberId, kind] of kinds) {
+        if (memberId === userId) continue;
+        const prevKind = prevMemberKindsRef.current.get(memberId);
+        if (prevKind === undefined || prevKind === kind) continue;
+        if (prevKind === 'idle' && kind !== 'idle') { chime = 'start'; break; }
+        if (prevKind !== 'idle' && kind === 'idle') { chime = 'stop'; break; }
+        chime = 'start'; // focus <-> break: a new watch started
+        break;
+      }
+    }
+
+    prevRoomTimerRef.current = { roomId, status };
+    prevMemberKindsRef.current = kinds;
+
+    if (chime && Date.now() - lastRemoteChimeRef.current > 600) {
+      lastRemoteChimeRef.current = Date.now();
+      if (chime === 'start') playStartChime();
+      else playStopChime();
+    }
+  }, [activeRoom, userId]);
 
   const updateIncoming = useCallback((call: IncomingCall | null) => {
     incomingCallRef.current = call;
@@ -789,6 +853,42 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           break;
         }
 
+        case 'chat.typing': {
+          const fromUserId = Number(msg.fromUserId);
+          if (!Number.isInteger(fromUserId) || fromUserId === userId) break;
+          const roomId = typeof msg.roomId === 'number' ? msg.roomId : null;
+          const key = `${roomId ?? 'dm'}:${fromUserId}`;
+          const existingTimer = typingTimersRef.current.get(key);
+          if (existingTimer) window.clearTimeout(existingTimer);
+          if (msg.typing === false) {
+            typingTimersRef.current.delete(key);
+            setTypingUsers((previous) =>
+              previous.filter((item) => !(item.userId === fromUserId && item.roomId === roomId)),
+            );
+            break;
+          }
+          const entry: TypingUser = {
+            userId: fromUserId,
+            displayName: typeof msg.fromName === 'string' ? msg.fromName : 'Someone',
+            avatar: typeof msg.fromAvatar === 'string' ? msg.fromAvatar : null,
+            roomId,
+          };
+          setTypingUsers((previous) => [
+            ...previous.filter((item) => !(item.userId === fromUserId && item.roomId === roomId)),
+            entry,
+          ]);
+          typingTimersRef.current.set(
+            key,
+            window.setTimeout(() => {
+              typingTimersRef.current.delete(key);
+              setTypingUsers((previous) =>
+                previous.filter((item) => !(item.userId === fromUserId && item.roomId === roomId)),
+              );
+            }, 4000),
+          );
+          break;
+        }
+
         case 'room.deleted': {
           if (Number(msg.roomId) === activeRoomIntentRef.current) {
             activeRoomRef.current = null;
@@ -808,6 +908,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       }
     },
     [
+      userId,
       clearRingTimer,
       closePeer,
       ensurePeer,
@@ -993,6 +1094,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [send],
   );
 
+  const sendTyping = useCallback(
+    (target: { roomId: number } | { toUserId: number }, typing: boolean): void => {
+      send({ type: 'chat.typing', ...target, typing });
+    },
+    [send],
+  );
+
   const controlRoomTimer = useCallback(
     (roomId: number, action: string, durations?: Record<string, number>): boolean =>
       send({ type: 'room.timer', roomId, action, durations }),
@@ -1039,6 +1147,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       declineIncomingCall,
       sendChat,
       sendRoomChat,
+      typingUsers,
+      sendTyping,
       controlRoomTimer,
       subscribeChat,
     }),
@@ -1074,6 +1184,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       declineIncomingCall,
       sendChat,
       sendRoomChat,
+      typingUsers,
+      sendTyping,
       controlRoomTimer,
       subscribeChat,
     ],

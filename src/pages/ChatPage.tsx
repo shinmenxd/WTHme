@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
 import { ScreenQualitySelect, ScreenShareViews } from '../components/ScreenShare';
+import { TypingIndicator } from '../components/TypingIndicator';
 import { formatChatTime } from '../lib/format';
 import type { BlockedUser, ChatMessage, ReportReason } from '../types';
 
@@ -33,6 +34,7 @@ export function ChatPage() {
   const [draft, setDraft] = useState('');
   const [reportReason, setReportReason] = useState<ReportReason>('harassment');
   const listRef = useRef<HTMLDivElement | null>(null);
+  const typingSentAtRef = useRef(0);
   const activeRef = useRef<number | null>(null);
   activeRef.current = active;
 
@@ -98,10 +100,22 @@ export function ChatPage() {
 
   if (!user) return null;
 
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    if (active == null) return;
+    const now = Date.now();
+    if (value.trim() && now - typingSentAtRef.current > 2000) {
+      typingSentAtRef.current = now;
+      socket.sendTyping({ toUserId: active }, true);
+    }
+    if (!value.trim()) socket.sendTyping({ toUserId: active }, false);
+  };
+
   const handleSend = (event: FormEvent) => {
     event.preventDefault();
     const body = draft.trim();
     if (!body || active == null) return;
+    socket.sendTyping({ toUserId: active }, false);
     if (!socket.sendChat(active, body)) {
       setError('Chat is reconnecting. Try sending again in a moment.');
       return;
@@ -169,7 +183,7 @@ export function ChatPage() {
                   </span>
                   <span className="chat-person-info">
                     <span className="chat-person-name">{person.displayName}</span>
-                    <span className="chat-person-status">{person.online ? (person.status?.kind === 'focus' ? 'Focusing now' : person.status?.kind === 'break' ? 'On a break' : 'Online') : 'Offline'}</span>
+                    <span className="chat-person-status">{person.status?.kind === 'tracking' ? `Tracking ${person.status.taskTitle ?? 'time'}${person.online ? '' : ' · away'}` : person.online ? (person.status?.kind === 'focus' ? `Focusing${person.status.taskTitle ? ` on ${person.status.taskTitle}` : ' now'}` : person.status?.kind === 'break' ? 'On a break' : 'Online') : 'Offline'}</span>
                   </span>
                   {(unread[String(person.userId)] ?? 0) > 0 && <span className="unread-badge">{unread[String(person.userId)]}</span>}
                 </button>
@@ -262,9 +276,12 @@ export function ChatPage() {
             })}
           </div>
 
+          <TypingIndicator
+            users={socket.typingUsers.filter((item) => item.roomId === null && item.userId === active)}
+          />
           <form className="chat-composer" onSubmit={handleSend}>
             <label className="sr-only" htmlFor="chat-input">Type a message</label>
-            <textarea id="chat-input" className="chat-input" rows={1} maxLength={1000} placeholder={socket.connection !== 'online' ? 'Reconnecting to chat…' : activeTarget ? `Message ${activeTarget.displayName}…` : 'Choose a friend first'} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={handleComposerKey} disabled={socket.connection !== 'online' || !activeTarget} />
+            <textarea id="chat-input" className="chat-input" rows={1} maxLength={1000} placeholder={socket.connection !== 'online' ? 'Reconnecting to chat…' : activeTarget ? `Message ${activeTarget.displayName}…` : 'Choose a friend first'} value={draft} onChange={(e) => handleDraftChange(e.target.value)} onKeyDown={handleComposerKey} disabled={socket.connection !== 'online' || !activeTarget} />
             <button type="submit" className="btn btn-clay chat-send-btn" disabled={!draft.trim() || socket.connection !== 'online' || !activeTarget}><Send size={17} />Send</button>
           </form>
           <p className="chat-hint">Press Enter to send. Use Shift + Enter for a new line.</p>

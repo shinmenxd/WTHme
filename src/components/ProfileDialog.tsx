@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { Camera, LoaderCircle, Trash2, X } from 'lucide-react';
+import { Camera, ImagePlus, LoaderCircle, Trash2, X } from 'lucide-react';
 import { ApiError, api } from '../api';
+import {
+  applyBackground,
+  clearBackground,
+  fileToBackgroundDataUrl,
+  loadBackground,
+  saveBackground,
+} from '../lib/background';
 import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { Avatar } from './Avatar';
@@ -29,6 +36,219 @@ async function photoToDataUrl(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.84);
 }
 
+
+function SettingSwitch({
+  title,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  hint: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="setting-row">
+      <span className="setting-text">
+        <strong>{title}</strong>
+        <small>{hint}</small>
+      </span>
+      <span className="switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span className="switch-track" aria-hidden="true">
+          <span className="switch-thumb" />
+        </span>
+      </span>
+    </label>
+  );
+}
+
+function AppearanceSettings() {
+  const { notify } = useStudy();
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [background, setBackground] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadBackground().then((saved) => {
+      if (!cancelled) {
+        setBackground(saved);
+        setLoaded(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    try {
+      const dataUrl = await fileToBackgroundDataUrl(file);
+      await saveBackground(dataUrl);
+      setBackground(dataUrl);
+      applyBackground(dataUrl);
+      notify('Background picture set. Wthme is in glass mode now.', 'success');
+    } catch (caught) {
+      notify(
+        caught instanceof Error ? caught.message : 'Could not use that picture.',
+        'error',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    setBusy(true);
+    try {
+      await clearBackground();
+      setBackground(null);
+      applyBackground(null);
+      notify('Background picture removed.', 'success');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="account-block">
+      <strong>Background picture</strong>
+      <p className="field-hint">
+        Pick a picture and the whole app turns translucent glass over it. The
+        picture stays on this device — it is not uploaded anywhere.
+      </p>
+      <div
+        className={`bg-preview${background ? ' has-image' : ''}`}
+        style={background ? { backgroundImage: `url("${background}")` } : undefined}
+        aria-hidden="true"
+      >
+        {!background && loaded && <span>No picture yet</span>}
+      </div>
+      <div className="photo-buttons">
+        <button
+          type="button"
+          className="btn btn-soft btn-small"
+          onClick={() => fileRef.current?.click()}
+          disabled={busy || !loaded}
+        >
+          {busy ? (
+            <LoaderCircle size={16} className="spin" aria-hidden="true" />
+          ) : (
+            <ImagePlus size={16} aria-hidden="true" />
+          )}
+          {background ? 'Change picture' : 'Add picture'}
+        </button>
+        {background && (
+          <button
+            type="button"
+            className="btn btn-soft btn-small"
+            onClick={() => void handleRemove()}
+            disabled={busy}
+          >
+            <Trash2 size={15} aria-hidden="true" />
+            Remove
+          </button>
+        )}
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="sr-only"
+        onChange={(event) => void handleFile(event)}
+        tabIndex={-1}
+        aria-label="Choose a background picture"
+      />
+    </div>
+  );
+}
+
+function PrivacySettings() {
+  const { user, updatePrivacy } = useAuth();
+  const { notify } = useStudy();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  if (!user) return null;
+
+  const toggle = async (
+    field: 'autoTracking' | 'shareActivity' | 'soundsEnabled',
+    value: boolean,
+  ) => {
+    setBusy(field);
+    try {
+      await updatePrivacy({ [field]: value });
+    } catch (caught) {
+      notify(
+        caught instanceof ApiError ? caught.message : 'Could not save that setting. Please try again.',
+        'error',
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rows: {
+    field: 'autoTracking' | 'shareActivity' | 'soundsEnabled';
+    title: string;
+    hint: string;
+    checked: boolean;
+  }[] = [
+    {
+      field: 'autoTracking',
+      title: 'Auto-tracking',
+      hint: 'Let the PC tracker and browser helper add app and website time to your learning log. Only the name and duration, no window titles by default. Off until you allow it.',
+      checked: user.autoTracking === true,
+    },
+    {
+      field: 'shareActivity',
+      title: 'Share my activity in rooms',
+      hint: 'Room members see what you are running, like "Tracking GTA 5 · 32m". Off until you allow it; members then only see that you are online.',
+      checked: user.shareActivity === true,
+    },
+    {
+      field: 'soundsEnabled',
+      title: 'Timer sounds',
+      hint: 'Soft chimes when a watch starts or stops, yours or a room member\u2019s. Plays only on this device.',
+      checked: user.soundsEnabled !== false,
+    },
+  ];
+
+  return (
+    <div className="account-block">
+      <strong>Privacy and sounds</strong>
+      <p className="field-hint">
+        Tracking and sharing stay off until you turn them on here.
+      </p>
+      <div className="setting-list">
+        {rows.map((row) => (
+          <SettingSwitch
+            key={row.field}
+            title={row.title}
+            hint={row.hint}
+            checked={row.checked}
+            disabled={busy !== null}
+            onChange={(value) => void toggle(row.field, value)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function AccountSettings() {
   const { user, refreshUser, clearUser } = useAuth();
@@ -71,8 +291,18 @@ function AccountSettings() {
 
   return (
     <section className="account-settings" aria-labelledby="account-settings-title">
-      <h3 id="account-settings-title">Account and privacy</h3>
+      <h3 id="account-settings-title">Settings</h3>
+      <p className="dialog-sub settings-sub">
+        Appearance, privacy, sounds and your account — all in one place.
+      </p>
 
+      <h4 className="settings-section-title">Appearance</h4>
+      <AppearanceSettings />
+
+      <h4 className="settings-section-title">Privacy</h4>
+      <PrivacySettings />
+
+      <h4 className="settings-section-title">Account</h4>
       <div className="account-block">
         <label htmlFor="account-email">Email for recovery</label>
         <div className="account-inline">
@@ -265,9 +495,10 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           <X size={18} />
         </button>
 
-        <h2 id="profile-title">Edit your profile</h2>
+        <h2 id="profile-title">Profile and settings</h2>
         <p className="dialog-sub">
           Change the name your friends see, your username for signing in, or add a photo.
+          Appearance, privacy and account settings are below.
         </p>
 
         <div className="profile-photo-row">
@@ -359,18 +590,13 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
             <span className="field-hint">Your study day, streaks and reports follow this timezone.</span>
           </div>
 
-          <label className="profile-check">
-            <input
-              type="checkbox"
-              checked={hideFromCompare}
-              onChange={(event) => setHideFromCompare(event.target.checked)}
-              disabled={saving}
-            />
-            <span>
-              <strong>Hide me from Compare</strong>
-              <small>Your focus time and tasks stay off the Compare board for other people.</small>
-            </span>
-          </label>
+          <SettingSwitch
+            title="Hide me from Compare"
+            hint="Your focus time and tasks stay off the Compare board for other people."
+            checked={hideFromCompare}
+            disabled={saving}
+            onChange={setHideFromCompare}
+          />
 
           {error && (
             <p className="form-error" role="alert">

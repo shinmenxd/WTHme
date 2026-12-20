@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../api';
+import { setSoundsEnabled } from '../lib/chime';
 import type { User } from '../types';
 
 type AuthContextValue = {
@@ -16,6 +17,11 @@ type AuthContextValue = {
     avatar: string | null;
     hideFromCompare?: boolean;
     timezone?: string;
+  }) => Promise<void>;
+  updatePrivacy: (input: {
+    autoTracking?: boolean;
+    shareActivity?: boolean;
+    soundsEnabled?: boolean;
   }) => Promise<void>;
   logout: () => Promise<void>;
 };
@@ -94,6 +100,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const updatePrivacy = useCallback(
+    async (input: {
+      autoTracking?: boolean;
+      shareActivity?: boolean;
+      soundsEnabled?: boolean;
+    }) => {
+      const result = await api.updatePrivacy(input);
+      setUser(result.user);
+    },
+    [],
+  );
+
+  // Keep the chime gate in step with the saved sounds preference.
+  useEffect(() => {
+    setSoundsEnabled(user?.soundsEnabled !== false);
+  }, [user?.soundsEnabled]);
+
   const logout = useCallback(async () => {
     try {
       await api.logout();
@@ -103,8 +126,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, register, refreshUser, clearUser, updateProfile, logout }),
-    [user, loading, login, register, refreshUser, clearUser, updateProfile, logout],
+    () => ({
+      user,
+      loading,
+      login,
+      register,
+      refreshUser,
+      clearUser,
+      updateProfile,
+      updatePrivacy,
+      logout,
+    }),
+    [user, loading, login, register, refreshUser, clearUser, updateProfile, updatePrivacy, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

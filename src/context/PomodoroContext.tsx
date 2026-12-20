@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import { api, ApiError } from '../api';
 import { useAuth } from './AuthContext';
 import { useSocket } from './SocketContext';
-import { playChime } from '../lib/chime';
+import { playChime, playStartChime, playStopChime, unlockAudio } from '../lib/chime';
 import { formatDuration } from '../lib/format';
 import {
   DEFAULT_DURATION_MINUTES,
@@ -51,6 +51,12 @@ export const MODE_LABELS: Record<TimerMode, string> = {
 
 type SelectedTask = { id: number; title: string };
 
+export type Stopwatch = {
+  activity: string;
+  taskId: number | null;
+  startedAt: number;
+};
+
 type TimerSnapshot = {
   mode: TimerMode;
   remaining: number;
@@ -67,6 +73,7 @@ type StudyContextValue = {
   durations: Record<TimerMode, number>;
   updateDurations: (minutes: Record<TimerMode, number>) => boolean;
   running: boolean;
+  endAt: number | null;
   round: number;
   selectedTask: SelectedTask | null;
   tasks: Task[];
@@ -82,6 +89,9 @@ type StudyContextValue = {
   skipTimer: () => void;
   resetTimer: () => void;
   selectTask: (taskId: number | null) => void;
+  stopwatch: Stopwatch | null;
+  startStopwatch: (activity: string, taskId: number | null) => void;
+  stopStopwatch: () => Promise<void>;
   addTask: (title: string) => Promise<void>;
   renameTask: (taskId: number, title: string) => Promise<void>;
   setTaskDone: (taskId: number, done: boolean) => Promise<void>;
@@ -89,6 +99,13 @@ type StudyContextValue = {
 };
 
 const StudyContext = createContext<StudyContextValue | null>(null);
+
+type NoticeContextValue = {
+  notice: Notice | null;
+  dismissNotice: (id: number) => void;
+};
+
+const NoticeContext = createContext<NoticeContextValue | null>(null);
 
 function defaultTimer(durations: Record<TimerMode, number>): TimerSnapshot {
   return {
@@ -159,6 +176,31 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   const [dataLoading, setDataLoading] = useState(true);
   const [lastCompletedAt, setLastCompletedAt] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const stopwatchKey = `wthme-stopwatch-${user?.id ?? 'guest'}`;
+  const [stopwatch, setStopwatch] = useState<Stopwatch | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(`wthme-stopwatch-${user?.id ?? 'guest'}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<Stopwatch>;
+      if (
+        typeof parsed.activity === 'string' &&
+        typeof parsed.startedAt === 'number' &&
+        Number.isFinite(parsed.startedAt) &&
+        parsed.startedAt <= Date.now()
+      ) {
+        return {
+          activity: parsed.activity,
+          taskId: typeof parsed.taskId === 'number' ? parsed.taskId : null,
+          startedAt: parsed.startedAt,
+        };
+      }
+    } catch {
+      // A broken saved stopwatch should not block the workspace.
+    }
+    return null;
+  });
+  const stopwatchRef = useRef(stopwatch);
+  stopwatchRef.current = stopwatch;
   const completingRef = useRef(false);
   const timerRef = useRef(timer);
   timerRef.current = timer;
@@ -215,6 +257,17 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     }
   }, [timer, storageKey]);
 
+  // The stopwatch survives reloads and tab/app close: only its start
+  // timestamp is stored, elapsed is always computed from that.
+  useEffect(() => {
+    try {
+      if (stopwatch) window.localStorage.setItem(stopwatchKey, JSON.stringify(stopwatch));
+      else window.localStorage.removeItem(stopwatchKey);
+    } catch {
+      // Private browsing can block local storage. It still runs for this visit.
+    }
+  }, [stopwatch, stopwatchKey]);
+
   // Keep the chosen timer lengths across visits.
   useEffect(() => {
     try {
@@ -249,14 +302,24 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
 
   // Show other people in the room what you are doing.
   useEffect(() => {
+    if (stopwatch) {
+      setSocketStatus({
+        kind: 'tracking',
+        endsAt: null,
+        startedAt: stopwatch.startedAt,
+        taskTitle: stopwatch.activity,
+      });
+      return;
+    }
     let kind: MemberStatus['kind'] = 'idle';
     if (timer.running) kind = timer.mode === 'focus' ? 'focus' : 'break';
     setSocketStatus({
       kind,
       endsAt: kind === 'idle' ? null : timer.endAt,
+      startedAt: null,
       taskTitle: kind === 'focus' ? (timer.selectedTask?.title ?? null) : null,
     });
-  }, [timer.mode, timer.running, timer.endAt, timer.selectedTask, setSocketStatus]);
+  }, [stopwatch, timer.mode, timer.running, timer.endAt, timer.selectedTask, setSocketStatus]);
 
   // If a selected task was completed or removed, stop showing it as the focus task.
   useEffect(() => {
@@ -357,6 +420,9 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleTimer = useCallback(() => {
+    unlockAudio();
+    if (timerRef.current.running) playStopChime();
+    else playStartChime();
     setTimer((previous) => {
       if (previous.running) {
         const left = previous.endAt
@@ -370,6 +436,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetTimer = useCallback(() => {
+    if (timerRef.current.running) playStopChime();
     setTimer((previous) => ({
       ...previous,
       remaining: durationsRef.current[previous.mode],
@@ -382,6 +449,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   const skipTimer = useCallback(() => {
     const current = timerRef.current;
     if (completingRef.current) return;
+    if (current.running) playStopChime();
     const next = nextPhase(current.mode, current.round);
     setTimer((previous) => ({
       ...previous,
@@ -415,6 +483,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     }
 
     completingRef.current = true;
+    if (current.running) playStopChime();
     const next = nextPhase('focus', current.round);
     const nextRound = next.round;
     const nextMode = next.mode;
@@ -450,6 +519,64 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       completingRef.current = false;
     }
   }, [notify]);
+
+  const startStopwatch = useCallback(
+    (activity: string, taskId: number | null) => {
+      if (stopwatchRef.current) return;
+      const name = activity.trim().slice(0, 80) || 'Focus';
+      unlockAudio();
+      playStartChime();
+      setStopwatch({ activity: name, taskId, startedAt: Date.now() });
+      notify(`Tracking "${name}" — close the tab if you like, it keeps counting.`, 'info');
+    },
+    [notify],
+  );
+
+  const stopStopwatch = useCallback(async () => {
+    const current = stopwatchRef.current;
+    if (!current) return;
+    playStopChime();
+    setStopwatch(null);
+    const elapsed = Math.floor((Date.now() - current.startedAt) / 1000);
+    if (elapsed < 60) {
+      notify(`Stopped "${current.activity}" after ${elapsed}s — under a minute, so nothing was logged.`, 'info');
+      return;
+    }
+    try {
+      // Log against the chosen task, a same-named task, or a new task named
+      // after the activity so the learning log shows what the time was for.
+      let taskId = current.taskId;
+      if (taskId == null) {
+        const existing = tasks.find(
+          (task) => !task.done && task.title.toLowerCase() === current.activity.toLowerCase(),
+        );
+        if (existing) taskId = existing.id;
+        else {
+          const created = await api.addTask(current.activity);
+          taskId = created.task.id;
+        }
+      }
+      const logged = Math.min(elapsed, 4 * 60 * 60);
+      const result = await api.logSession(logged, taskId);
+      setDashboard(result.dashboard);
+      setLastCompletedAt(Date.now());
+      api
+        .tasks()
+        .then((tasksResult) => setTasks(sortTasks(tasksResult.tasks)))
+        .catch(() => undefined);
+      notify(
+        elapsed > logged
+          ? `Logged 4h on "${current.activity}" (the most one entry can hold).`
+          : `Logged ${formatDuration(elapsed)} on "${current.activity}".`,
+        'success',
+      );
+    } catch (error) {
+      notify(
+        error instanceof ApiError ? error.message : 'The stopwatch stopped, but the time could not be saved.',
+        'error',
+      );
+    }
+  }, [notify, tasks]);
 
   const selectTask = useCallback(
     (taskId: number | null) => {
@@ -517,6 +644,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       durations,
       updateDurations,
       running: timer.running,
+      endAt: timer.endAt,
       round: timer.round,
       selectedTask: timer.selectedTask,
       tasks,
@@ -532,6 +660,9 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       skipTimer,
       resetTimer,
       selectTask,
+      stopwatch,
+      startStopwatch,
+      stopStopwatch,
       addTask,
       renameTask,
       setTaskDone,
@@ -541,6 +672,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       timer.mode,
       timer.remaining,
       timer.running,
+      timer.endAt,
       timer.round,
       timer.selectedTask,
       durations,
@@ -558,6 +690,9 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       skipTimer,
       resetTimer,
       selectTask,
+      stopwatch,
+      startStopwatch,
+      stopStopwatch,
       addTask,
       renameTask,
       setTaskDone,
@@ -565,11 +700,27 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;
+  const noticeValue = useMemo<NoticeContextValue>(
+    () => ({ notice, dismissNotice }),
+    [notice, dismissNotice],
+  );
+
+  return (
+    <NoticeContext.Provider value={noticeValue}>
+      <StudyContext.Provider value={value}>{children}</StudyContext.Provider>
+    </NoticeContext.Provider>
+  );
 }
 
 export function useStudy(): StudyContextValue {
   const context = useContext(StudyContext);
   if (!context) throw new Error('useStudy must be used inside PomodoroProvider');
+  return context;
+}
+
+/** Toast state only, so the app shell does not re-render on every timer tick. */
+export function useNotice(): NoticeContextValue {
+  const context = useContext(NoticeContext);
+  if (!context) throw new Error('useNotice must be used inside PomodoroProvider');
   return context;
 }

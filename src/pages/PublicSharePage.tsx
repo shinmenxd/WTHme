@@ -15,6 +15,7 @@ import {
 import { api, ApiError } from '../api';
 import { Avatar } from '../components/Avatar';
 import { Brand } from '../components/Logo';
+import { AppIcon } from '../components/AppIcon';
 import {
   formatDuration,
   fullDayLabel,
@@ -267,6 +268,7 @@ export function PublicSharePage() {
                     <li key={item.name}>
                       <div className="learn-bar-head">
                         <span className="learn-bar-name">
+                          <AppIcon name={item.name} size={22} />
                           {item.name}
                           <em>{KIND_LABEL[item.kind]}</em>
                         </span>
@@ -275,7 +277,7 @@ export function PublicSharePage() {
                       <div className="learn-bar-track" aria-hidden="true">
                         <span
                           style={{
-                            width: `${Math.max(4, Math.round((item.seconds / maxTool) * 100))}%`,
+                            transform: `scaleX(${Math.max(0.04, item.seconds / maxTool)})`,
                           }}
                         />
                       </div>
@@ -366,9 +368,7 @@ export function PublicSharePage() {
                 <ul className="learn-entries">
                   {recent.map((entry) => (
                     <li key={entry.id} className="learn-entry">
-                      <span className={`learn-entry-icon kind-${entry.kind}`} aria-hidden="true">
-                        {entry.kind === 'website' ? <Globe size={16} /> : <BookOpen size={16} />}
-                      </span>
+                      <AppIcon name={entry.name} size={34} className="learn-entry-app-icon" />
                       <div className="learn-entry-main">
                         <div className="learn-entry-title">
                           <strong>{entry.name}</strong>

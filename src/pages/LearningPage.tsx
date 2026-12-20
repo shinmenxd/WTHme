@@ -10,7 +10,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  Gamepad2,
   Globe,
   GraduationCap,
   Link2,
@@ -26,6 +25,8 @@ import {
 import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
+import { AppIcon } from '../components/AppIcon';
+import { ConsentCard } from '../components/ConsentCard';
 import {
   formatDuration,
   fullDayLabel,
@@ -103,15 +104,6 @@ function monthLabel(monthKey: string): string {
   return sameYear ? short : `${short} ’${String(date.getFullYear()).slice(2)}`;
 }
 
-function kindIcon(kind: ActivityKind) {
-  if (kind === 'website') return <Globe size={16} aria-hidden="true" />;
-  if (kind === 'course') return <GraduationCap size={16} aria-hidden="true" />;
-  if (kind === 'book') return <BookOpen size={16} aria-hidden="true" />;
-  if (kind === 'game') return <Gamepad2 size={16} aria-hidden="true" />;
-  if (kind === 'other') return <Clock size={16} aria-hidden="true" />;
-  return <Wrench size={16} aria-hidden="true" />;
-}
-
 function barLabelFor(day: string, range: ActivityRange, index: number, total: number): string {
   if (range === 'all') return monthLabel(day);
   if (range === 'month') {
@@ -136,7 +128,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 export function LearningPage() {
-  const { user } = useAuth();
+  const { user, updatePrivacy } = useAuth();
   const { notify } = useStudy();
 
   const [range, setRange] = useState<ActivityRange>('week');
@@ -766,13 +758,18 @@ export function LearningPage() {
                     <li key={item.name}>
                       <div className="learn-bar-head">
                         <span className="learn-bar-name">
+                          <AppIcon name={item.name} size={22} />
                           {item.name}
                           <em>{KIND_LABEL[item.kind]}</em>
                         </span>
                         <strong>{formatDuration(item.seconds)}</strong>
                       </div>
                       <div className="learn-bar-track" aria-hidden="true">
-                        <span style={{ width: `${Math.max(4, Math.round((item.seconds / maxTool) * 100))}%` }} />
+                        <span
+                          style={{
+                            transform: `scaleX(${Math.max(0.04, item.seconds / maxTool)})`,
+                          }}
+                        />
                       </div>
                     </li>
                   ))}
@@ -975,9 +972,7 @@ export function LearningPage() {
 
                   return (
                     <li key={entry.id} className="learn-entry">
-                      <span className={`learn-entry-icon kind-${entry.kind}`} aria-hidden="true">
-                        {kindIcon(entry.kind)}
-                      </span>
+                      <AppIcon name={entry.name} size={34} className="learn-entry-app-icon" />
                       <div className="learn-entry-main">
                         <div className="learn-entry-title">
                           <strong>{entry.name}</strong>
@@ -1127,6 +1122,8 @@ export function LearningPage() {
             )}
           </section>
 
+          {user?.autoTracking == null && <ConsentCard kind="autoTracking" />}
+
           <section className="card glass-card learn-tracker-card" aria-labelledby="learn-tracker-heading">
             <div className="learn-side-head">
               <span className="hero-icon" aria-hidden="true">
@@ -1143,7 +1140,37 @@ export function LearningPage() {
               </div>
             </div>
 
-            {share.trackerToken ? (
+            {user?.autoTracking !== true ? (
+              <>
+                <p className="learn-share-copy">
+                  {user?.autoTracking == null
+                    ? 'Auto-tracking stays off until you allow it above. Until then the trackers cannot add time and no token can be made.'
+                    : 'Auto-tracking is off, so the PC tracker and browser helper cannot add time to your log.'}
+                  {share.trackerTokenSet &&
+                    ' Your existing token is kept, but entries are paused while this is off.'}
+                </p>
+                {user?.autoTracking === false && (
+                  <button
+                    type="button"
+                    className="btn btn-clay learn-wide-btn"
+                    onClick={() =>
+                      void updatePrivacy({ autoTracking: true })
+                        .then(() => notify('Auto-tracking is on.', 'success'))
+                        .catch((caught: unknown) =>
+                          notify(
+                            caught instanceof ApiError
+                              ? caught.message
+                              : 'Could not turn on auto-tracking. Please try again.',
+                            'error',
+                          ),
+                        )
+                    }
+                  >
+                    Allow auto-tracking
+                  </button>
+                )}
+              </>
+            ) : share.trackerToken ? (
               <>
                 <div className="learn-link-box learn-token-box">
                   <code>{showToken ? share.trackerToken : '•'.repeat(28)}</code>
@@ -1227,28 +1254,21 @@ export function LearningPage() {
             ) : (
               <>
                 <p className="learn-share-copy">
-                  {share.shareToken
-                    ? 'The tracker token is off. Make a new one to let the PC tracker or browser helper add time again.'
-                    : 'Make the public link first. The tracker token comes with it.'}
+                  The tracker token is off. Make one to let the PC tracker or browser helper add
+                  time for you.
                 </p>
                 <button
                   type="button"
                   className="btn btn-soft learn-wide-btn"
-                  onClick={() =>
-                    void (share.shareToken ? handleRotateToken() : handleEnableShare())
-                  }
-                  disabled={shareBusy || tokenBusy}
+                  onClick={() => void handleRotateToken()}
+                  disabled={tokenBusy}
                 >
-                  {shareBusy || tokenBusy ? (
+                  {tokenBusy ? (
                     <LoaderCircle size={18} className="spin" aria-hidden="true" />
                   ) : (
                     <Link2 size={18} aria-hidden="true" />
                   )}
-                  {shareBusy || tokenBusy
-                    ? 'Working…'
-                    : share.shareToken
-                      ? 'Make a new token'
-                      : 'Get my tracker token'}
+                  {tokenBusy ? 'Working…' : 'Get my tracker token'}
                 </button>
               </>
             )}

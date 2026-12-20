@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -32,22 +32,166 @@ import { useSocket } from '../context/SocketContext';
 import { MODE_LABELS, useStudy } from '../context/PomodoroContext';
 import { Avatar } from '../components/Avatar';
 import { ScreenQualitySelect, ScreenShareViews } from '../components/ScreenShare';
-import { formatChatTime, formatClock, plural } from '../lib/format';
-import type { ChatMessage, RoomDetails, RoomInvite, RoomMember, RoomMemberRecord } from '../types';
+import { TypingIndicator } from '../components/TypingIndicator';
+import { ConsentCard } from '../components/ConsentCard';
+import { AppIcon } from '../components/AppIcon';
+import { formatChatTime, formatClock, formatStopwatch, plural } from '../lib/format';
+import type { ChatMessage, RoomDetails, RoomInvite, RoomMember, RoomMemberRecord, RoomTimer } from '../types';
+import { useStartStopPulse } from '../lib/pulse';
 
 type StatusTone = 'focus' | 'break' | 'idle';
 
 function memberStatusLabel(member: RoomMember, now: number, inCall: boolean): { text: string; tone: StatusTone } {
-  const { kind, endsAt } = member.status;
+  const { kind, endsAt, startedAt, taskTitle } = member.status;
+  const away = member.away ? ' · away' : '';
+  if (kind === 'tracking') {
+    const elapsed = startedAt != null ? Math.max(0, Math.floor((now - startedAt) / 1000)) : null;
+    const what = taskTitle ? `Tracking ${taskTitle}` : 'Tracking time';
+    return { text: elapsed != null ? `${what} · ${formatStopwatch(elapsed)}${away}` : `${what}${away}`, tone: 'focus' };
+  }
   if (kind === 'focus' || kind === 'break') {
     const left = endsAt != null ? Math.max(0, Math.ceil((endsAt - now) / 1000)) : null;
     if (left != null && left <= 0) return { text: kind === 'focus' ? 'Finishing a focus round' : 'Break is ending', tone: kind };
-    return { text: left != null ? `${kind === 'focus' ? 'Focusing' : 'Break'} · ${formatClock(left)}` : kind === 'focus' ? 'Focusing' : 'On a break', tone: kind };
+    const what = kind === 'focus' ? (taskTitle ? `Focusing on ${taskTitle}` : 'Focusing') : 'Break';
+    return { text: left != null ? `${what} · ${formatClock(left)} left${away}` : `${what}${away}`, tone: kind };
   }
   return { text: inCall ? 'In the call' : 'Here', tone: 'idle' };
 }
 
 const PHASE_LABELS = { focus: 'Focus', short_break: 'Short break', long_break: 'Long break' } as const;
+
+/**
+ * One member tile. It ticks its own status countdown so the whole room page
+ * (video tiles included) does not re-render every second, and it pulses
+ * when this member starts or stops their watch.
+ */
+const MemberTile = memo(function MemberTile({
+  member,
+  isSelf,
+  inCall,
+  speaking,
+}: {
+  member: RoomMember;
+  isSelf: boolean;
+  inCall: boolean;
+  speaking: boolean;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  const watching = member.status.kind !== 'idle';
+  const { pulseId, pulseKind } = useStartStopPulse(watching);
+
+  useEffect(() => {
+    if (!watching) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [watching]);
+
+  const status = memberStatusLabel(member, now, inCall);
+  return (
+    <div
+      className={`member-tile${inCall ? ' in-call' : ''}${status.tone === 'focus' ? ' is-focusing' : ''}${speaking ? ' is-speaking' : ''}${member.away ? ' is-away' : ''}`}
+    >
+      {pulseKind && (
+        <span key={pulseId} className={`pulse-ring is-${pulseKind}`} aria-hidden="true" />
+      )}
+      {inCall && <span className="voice-badge" aria-label="In the call"><Mic size={13} /></span>}
+      <Avatar userId={member.userId} name={member.displayName} avatar={member.avatar} size="lg" />
+      <span className="member-name">{member.displayName}</span>
+      {isSelf && <span className="member-you">You</span>}
+      {member.role && <span className="role-pill">{member.role}</span>}
+      {speaking && <span className="speaking-pill">Speaking</span>}
+      <span className={`member-status status-${status.tone}`}>
+        {member.status.taskTitle && member.status.kind !== 'idle' && (
+          <AppIcon name={member.status.taskTitle} size={16} className="member-status-icon" />
+        )}
+        {status.text}
+      </span>
+    </div>
+  );
+});
+
+/**
+ * Shared room timer clock with a smooth progress bar. The bar is driven by
+ * requestAnimationFrame onto a transform, so it glides at 60fps without
+ * re-rendering the page; the digits update once a second.
+ */
+function SharedTimerClock({ timer }: { timer: RoomTimer }) {
+  const [now, setNow] = useState(() => Date.now());
+  const barRef = useRef<HTMLSpanElement | null>(null);
+  const running = timer.status === 'running' && timer.endsAt != null;
+
+  useEffect(() => {
+    if (!running) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(interval);
+  }, [running]);
+
+  useEffect(() => {
+    const setBar = (fraction: number) => {
+      if (barRef.current) {
+        barRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, fraction))})`;
+      }
+    };
+    const total = Math.max(1, timer.durationSeconds);
+    if (!running || timer.endsAt == null) {
+      setBar(timer.remainingSeconds / total);
+      return;
+    }
+    const endsAt = timer.endsAt;
+    let frame = 0;
+    const step = () => {
+      const left = Math.max(0, (endsAt - Date.now()) / 1000);
+      setBar(left / total);
+      if (left > 0) frame = window.requestAnimationFrame(step);
+    };
+    frame = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(frame);
+  }, [running, timer.endsAt, timer.remainingSeconds, timer.durationSeconds]);
+
+  const remaining = running && timer.endsAt != null
+    ? Math.max(0, Math.ceil((timer.endsAt - now) / 1000))
+    : timer.remainingSeconds;
+
+  return (
+    <>
+      <div className="your-timer-time">{formatClock(remaining)}</div>
+      <div className="shared-progress" aria-hidden="true">
+        <span ref={barRef} className="shared-progress-fill" />
+      </div>
+    </>
+  );
+}
+
+
+/** Your running stopwatch, shown in the room so you can stop it from here. */
+function StopwatchMini({
+  activity,
+  startedAt,
+  onStop,
+}: {
+  activity: string;
+  startedAt: number;
+  onStop: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(interval);
+  }, []);
+  const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return (
+    <div className="stopwatch-mini">
+      <AppIcon name={activity} size={22} />
+      <span className="stopwatch-mini-dot" aria-hidden="true" />
+      <span className="stopwatch-mini-text">
+        Tracking <strong>{activity}</strong> · {formatStopwatch(elapsed)}
+      </span>
+      <button type="button" className="btn btn-soft btn-small" onClick={onStop}>
+        Stop &amp; log
+      </button>
+    </div>
+  );
+}
 
 export function RoomPage() {
   const roomId = Number(useParams().roomId);
@@ -55,12 +199,12 @@ export function RoomPage() {
   const { user } = useAuth();
   const socket = useSocket();
   const study = useStudy();
-  const [now, setNow] = useState(() => Date.now());
   const [details, setDetails] = useState<RoomDetails | null>(null);
   const [memberRecords, setMemberRecords] = useState<RoomMemberRecord[]>([]);
   const [invites, setInvites] = useState<RoomInvite[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
+  const typingSentAtRef = useRef(0);
   const [roomName, setRoomName] = useState('');
   const [visibility, setVisibility] = useState<'public' | 'private'>('public');
   const [inviteHours, setInviteHours] = useState(24);
@@ -75,6 +219,8 @@ export function RoomPage() {
   const previousTimerRef = useRef<string>('');
 
   const activeRoom = socket.activeRoom?.id === roomId ? socket.activeRoom : null;
+  const sharedPulse = useStartStopPulse(activeRoom?.timer.status === 'running');
+  const personalPulse = useStartStopPulse(study.running);
   const role = details?.role ?? activeRoom?.role ?? null;
   const canModerate = role === 'owner' || role === 'moderator';
   const isOwner = role === 'owner';
@@ -96,11 +242,6 @@ export function RoomPage() {
       setInvites([]);
     }
   }, [roomId]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     if (!Number.isInteger(roomId) || roomId < 1) {
@@ -200,9 +341,6 @@ export function RoomPage() {
   const voiceMemberCount = members.filter((member) => member.voice).length;
   const connectedPeers = socket.peers.filter((peer) => peer.state === 'connected').length;
   const timer = activeRoom.timer;
-  const sharedRemaining = timer.status === 'running' && timer.endsAt != null
-    ? Math.max(0, Math.ceil((timer.endsAt - now) / 1000))
-    : timer.remainingSeconds;
   const personalLabel = study.running ? 'Pause' : study.remaining < study.totalSeconds && study.remaining > 0 ? 'Resume' : 'Start';
 
   const callStatus = roomCallOn
@@ -256,10 +394,21 @@ export function RoomPage() {
     });
   };
 
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    const now = Date.now();
+    if (value.trim() && now - typingSentAtRef.current > 2000) {
+      typingSentAtRef.current = now;
+      socket.sendTyping({ roomId }, true);
+    }
+    if (!value.trim()) socket.sendTyping({ roomId }, false);
+  };
+
   const sendRoomMessage = (event: FormEvent) => {
     event.preventDefault();
     const body = draft.trim();
     if (!body) return;
+    socket.sendTyping({ roomId }, false);
     if (!socket.sendRoomChat(roomId, body)) {
       setError('Room chat is reconnecting. Try again in a moment.');
       return;
@@ -307,6 +456,14 @@ export function RoomPage() {
 
       {(error || socket.socketError || socket.voiceError) && <p className="voice-error" role="alert">{error ?? socket.voiceError ?? socket.socketError}</p>}
 
+      {user.shareActivity == null && <ConsentCard kind="shareActivity" />}
+      {user.shareActivity === false && (
+        <p className="consent-off-note">
+          Your activity is private: members only see that you are here, not what you are running.
+          You can share it from profile settings anytime.
+        </p>
+      )}
+
       <div className="room-layout">
         <div className="room-main-col">
           <section className="voice-stage" aria-labelledby="voice-heading">
@@ -336,17 +493,14 @@ export function RoomPage() {
                 const isSelf = member.userId === user.id;
                 const inCall = isSelf ? roomCallOn : member.voice;
                 const memberSpeaking = inCall && (isSelf ? socket.speaking : Boolean(member.speaking));
-                const status = memberStatusLabel(member, now, inCall);
                 return (
-                  <div key={member.userId} className={`member-tile${inCall ? ' in-call' : ''}${status.tone === 'focus' ? ' is-focusing' : ''}${memberSpeaking ? ' is-speaking' : ''}`}>
-                    {inCall && <span className="voice-badge" aria-label="In the call"><Mic size={13} /></span>}
-                    <Avatar userId={member.userId} name={member.displayName} avatar={member.avatar} size="lg" />
-                    <span className="member-name">{member.displayName}</span>
-                    {isSelf && <span className="member-you">You</span>}
-                    {member.role && <span className="role-pill">{member.role}</span>}
-                    {memberSpeaking && <span className="speaking-pill">Speaking</span>}
-                    <span className={`member-status status-${status.tone}`}>{status.text}</span>
-                  </div>
+                  <MemberTile
+                    key={member.userId}
+                    member={member}
+                    isSelf={isSelf}
+                    inCall={inCall}
+                    speaking={memberSpeaking}
+                  />
                 );
               })}
               {others.length === 0 && (
@@ -385,18 +539,22 @@ export function RoomPage() {
                 );
               })}
             </div>
+            <TypingIndicator users={socket.typingUsers.filter((item) => item.roomId === roomId)} />
             <form className="chat-composer" onSubmit={sendRoomMessage}>
               <label className="sr-only" htmlFor="room-chat-input">Message this room</label>
-              <textarea id="room-chat-input" className="chat-input" rows={1} maxLength={1000} placeholder="Message this room…" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={composerKey} disabled={socket.connection !== 'online'} />
+              <textarea id="room-chat-input" className="chat-input" rows={1} maxLength={1000} placeholder="Message this room…" value={draft} onChange={(e) => handleDraftChange(e.target.value)} onKeyDown={composerKey} disabled={socket.connection !== 'online'} />
               <button type="submit" className="btn btn-clay chat-send-btn" disabled={!draft.trim() || socket.connection !== 'online'}><Send size={17} />Send</button>
             </form>
           </section>
         </div>
 
         <aside className="side-col">
-          <section className="card shared-timer-card" aria-labelledby="shared-timer-heading">
+          <section className="card shared-timer-card pulse-host" aria-labelledby="shared-timer-heading">
+            {sharedPulse.pulseKind && (
+              <span key={sharedPulse.pulseId} className={`pulse-ring is-${sharedPulse.pulseKind}`} aria-hidden="true" />
+            )}
             <div className="card-head"><h2 id="shared-timer-heading">Shared room timer</h2><span className="mode-chip">{PHASE_LABELS[timer.phase]}</span></div>
-            <div className="your-timer-time">{formatClock(sharedRemaining)}</div>
+            <SharedTimerClock timer={timer} />
             <p className="side-note">
               {timer.status === 'running' ? 'Running for everyone in this room.' : timer.status === 'paused' ? 'Paused by the owner or a moderator.' : 'Ready when the owner or a moderator starts it.'}
               {timer.phase === 'focus' ? ` Round ${timer.round + 1}.` : ''}
@@ -422,12 +580,25 @@ export function RoomPage() {
             <button type="button" className="btn btn-soft btn-small" onClick={() => void enableNotifications()}><Bell size={16} />{notificationsOn ? 'Notifications on' : 'Enable notifications'}</button>
           </section>
 
-          <section className="card your-timer-card" aria-labelledby="your-timer-heading">
+          <section className="card your-timer-card pulse-host" aria-labelledby="your-timer-heading">
+            {personalPulse.pulseKind && (
+              <span key={personalPulse.pulseId} className={`pulse-ring is-${personalPulse.pulseKind}`} aria-hidden="true" />
+            )}
             <div className="card-head"><h2 id="your-timer-heading">Your focus timer</h2><span className="mode-chip">{MODE_LABELS[study.mode]}</span></div>
             <div className="your-timer-time">{formatClock(study.remaining)}</div>
             <p className="your-timer-task">{study.selectedTask ? `Working on: ${study.selectedTask.title}` : study.mode === 'focus' ? 'No task selected' : 'Take a real break away from the screen.'}</p>
+            {study.stopwatch && (
+              <StopwatchMini
+                activity={study.stopwatch.activity}
+                startedAt={study.stopwatch.startedAt}
+                onStop={() => void study.stopStopwatch()}
+              />
+            )}
             <button type="button" className={`btn your-timer-btn ${study.running ? 'btn-soft' : 'btn-clay'}`} onClick={study.toggleTimer}>
-              {study.running ? <Pause size={18} /> : <Play size={18} />}{personalLabel}
+              <span key={study.running ? 'pause' : 'play'} className="btn-icon-swap" aria-hidden="true">
+                {study.running ? <Pause size={18} /> : <Play size={18} />}
+              </span>
+              {personalLabel}
             </button>
           </section>
 
