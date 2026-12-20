@@ -8418,3 +8418,13 @@ html.has-custom-bg .app-footer {
     --glass-surface-strong: rgba(19, 33, 28, 0.94);
   }
 }
+
+
+/* Matcha & Dusk logo */
+.brand-mark {
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+  overflow: visible;
+}
+.brand-mark svg { display: block; width: 100%; height: 100%; }
