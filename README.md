@@ -2,11 +2,9 @@
 
 # Wthme
 
-### Focus together.
+### Your quiet desk, built for real focus.
 
-A shared Pomodoro study app for students and friends. Start a focus round,
-join a study room, see what everyone is working on, talk when you need to,
-and keep a record of what you actually learned.
+One-tap **Special Focus Mode** to silence distractions, live study rooms with voice &amp; screen sharing, a **Smoked Dusk Glass** workspace with a Lightroom-style **Background Studio**, unique `@username` study friends, and an immutable learning log that proves where every hour went.
 
 [![Latest release](https://img.shields.io/github/v/release/shinmenxd/WTHme?label=download)](https://github.com/shinmenxd/WTHme/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
