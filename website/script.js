@@ -104,8 +104,10 @@
   function initHeaderScroll() {
     var header = document.querySelector(".site-header");
     if (!header) return;
+    var last = null;
     function sync() {
-      header.setAttribute("data-scrolled", window.scrollY > 12 ? "true" : "false");
+      var next = window.scrollY > 12 ? "true" : "false";
+      if (next !== last) { last = next; header.setAttribute("data-scrolled", next); }
     }
     sync();
     window.addEventListener("scroll", sync, { passive: true });
@@ -243,34 +245,29 @@
   function initPhysicalHover() {
     if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (window.matchMedia && !window.matchMedia("(hover: hover)").matches) return;
-
     var stack = document.querySelector(".glass-stack");
     var front = document.querySelector(".glass-frame-front");
     var back = document.querySelector(".glass-frame-back");
-    if (stack && front && back) {
-      stack.addEventListener("pointermove", function (e) {
-        var r = stack.getBoundingClientRect();
-        var nx = (e.clientX - r.left) / r.width - 0.5;
-        var ny = (e.clientY - r.top) / r.height - 0.5;
-        front.style.setProperty("--mx", ((nx + 0.5) * 100).toFixed(1) + "%");
-        front.style.setProperty("--my", ((ny + 0.5) * 100).toFixed(1) + "%");
-        front.style.transform =
-          "translateY(-4px) rotateX(" + (-ny * 5).toFixed(2) + "deg) rotateY(" + (nx * 5).toFixed(2) + "deg)";
-        back.style.transform =
-          "translate(" + (-nx * 8).toFixed(1) + "px, " + (-ny * 8).toFixed(1) + "px) rotate(3.5deg)";
-      });
-      stack.addEventListener("pointerleave", function () {
-        front.style.transform = "rotate(-1.5deg)";
-        back.style.transform = "rotate(3.5deg)";
-      });
+    if (!stack || !front || !back) return;
+    var raf = 0, nx = 0, ny = 0;
+    function apply() {
+      raf = 0;
+      front.style.transform =
+        "translateY(-4px) rotateX(" + (-ny * 5).toFixed(2) + "deg) rotateY(" + (nx * 5).toFixed(2) + "deg)";
+      back.style.transform =
+        "translate(" + (-nx * 8).toFixed(1) + "px, " + (-ny * 8).toFixed(1) + "px) rotate(3.5deg)";
     }
-
-    document.querySelectorAll(".glass-tile").forEach(function (tile) {
-      tile.addEventListener("pointermove", function (e) {
-        var r = tile.getBoundingClientRect();
-        tile.style.setProperty("--mx", (((e.clientX - r.left) / r.width) * 100).toFixed(1) + "%");
-        tile.style.setProperty("--my", (((e.clientY - r.top) / r.height) * 100).toFixed(1) + "%");
-      });
+    stack.addEventListener("pointermove", function (e) {
+      var r = stack.getBoundingClientRect();
+      nx = (e.clientX - r.left) / r.width - 0.5;
+      ny = (e.clientY - r.top) / r.height - 0.5;
+      if (!raf) raf = requestAnimationFrame(apply);
+    }, { passive: true });
+    stack.addEventListener("pointerleave", function () {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      front.style.transform = "rotate(-1.5deg)";
+      back.style.transform = "rotate(3.5deg)";
     });
   }
 

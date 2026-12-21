@@ -2,6 +2,14 @@
    Layout, colours and typography stay exactly as the live dusk design.
    Motion: transform/opacity only, one shared Apple-like easing curve. */
 
+/* Preview v5 perf: same live look, less paint. Surfaces that used
+   backdrop-blur get a touch more opacity instead. */
+.platform-tabs,.button-glass,.showcase-stage,.glass-tile,.check-list{background-color:rgba(255,255,255,0.055)}
+.glass-frame-front{background-color:rgba(24,26,34,0.55)}
+.glass-frame-back{background-color:rgba(24,26,34,0.45)}
+.privacy{background:rgba(255,255,255,0.02)}
+.section,.privacy,.final,.site-footer{content-visibility:auto;contain-intrinsic-size:auto 720px}
+
 :root {
   --v3-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --v3-ease-soft: cubic-bezier(0.33, 1, 0.68, 1);
@@ -13,22 +21,13 @@ html { scroll-behavior: smooth; }
 /* 1 ── Gentle float on the hero screenshot stack.
    Runs after the existing hero-rise entrance; pointer-tilt lives on the
    inner frames, so the two never fight over transform. */
-.glass-stack {
-  animation:
-    hero-rise 720ms var(--v3-ease) 80ms both,
-    v3-stack-float 7.5s ease-in-out 1.3s infinite alternate;
-  will-change: transform;
-}
+.glass-stack { animation: hero-rise 620ms var(--v3-ease) 80ms both; }
 
-@keyframes v3-stack-float {
-  from { transform: translate3d(0, 0, 0); }
-  to   { transform: translate3d(0, -6px, 0); }
 }
 
 .glass-frame-front,
 .glass-frame-back {
-  transition: transform 600ms var(--v3-ease);
-  will-change: transform;
+  transition: transform 380ms var(--v3-ease);
 }
 
 /* 2 ── Floating glass presence chips over the hero screenshot. */
@@ -41,9 +40,7 @@ html { scroll-behavior: smooth; }
   padding: 9px 15px 9px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
-  background: rgba(18, 20, 27, 0.72);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  background: rgba(16, 18, 25, 0.88);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 38px -14px rgba(0, 0, 0, 0.8);
   color: var(--ink);
   font-size: 0.86rem;
@@ -51,23 +48,18 @@ html { scroll-behavior: smooth; }
   line-height: 1;
   white-space: nowrap;
   pointer-events: none;
-  will-change: transform, opacity;
 }
 
 .v3-chip-tracking {
   top: 14px;
   left: -12px;
-  animation:
-    v3-chip-in 700ms var(--v3-ease) 780ms both,
-    v3-chip-float 6.4s ease-in-out 1.6s infinite alternate;
+  animation: v3-chip-in 560ms var(--v3-ease) 520ms both;
 }
 
 .v3-chip-typing {
   left: 6px;
   bottom: 30px;
-  animation:
-    v3-chip-in 700ms var(--v3-ease) 980ms both,
-    v3-chip-float 7.2s ease-in-out 1.8s infinite alternate-reverse;
+  animation: v3-chip-in 560ms var(--v3-ease) 660ms both;
 }
 
 @keyframes v3-chip-in {
@@ -75,9 +67,6 @@ html { scroll-behavior: smooth; }
   to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
-@keyframes v3-chip-float {
-  from { transform: translate3d(0, 0, 0); }
-  to   { transform: translate3d(0, -7px, 0); }
 }
 
 .v3-chip-avatar {
@@ -125,8 +114,8 @@ html { scroll-behavior: smooth; }
 }
 
 @keyframes v3-dot-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(127, 208, 140, 0.45); transform: scale(1); }
-  55%      { box-shadow: 0 0 0 6px rgba(127, 208, 140, 0); transform: scale(1.15); }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  55% { opacity: 0.55; transform: scale(0.82); }
 }
 
 .v3-typing-dots {
@@ -141,7 +130,6 @@ html { scroll-behavior: smooth; }
   border-radius: 50%;
   background: var(--ink-soft);
   animation: v3-typing-bounce 1.4s var(--v3-ease-soft) infinite;
-  will-change: transform, opacity;
 }
 
 .v3-typing-dots i:nth-child(2) { animation-delay: 0.16s; }
@@ -175,11 +163,9 @@ a {
 .button {
   transition:
     transform 320ms var(--v3-ease),
-    box-shadow 320ms var(--v3-ease),
     background-color 240ms var(--v3-ease-soft),
     border-color 240ms var(--v3-ease-soft),
     color 240ms var(--v3-ease-soft);
-  will-change: transform;
 }
 
 .button:hover { transform: translate3d(0, -2px, 0); }
@@ -189,7 +175,6 @@ a {
   transition:
     background-color 260ms var(--v3-ease-soft),
     color 260ms var(--v3-ease-soft),
-    box-shadow 340ms var(--v3-ease),
     transform 280ms var(--v3-ease);
 }
 
@@ -209,7 +194,6 @@ a {
   transition:
     background-color 280ms var(--v3-ease-soft),
     color 280ms var(--v3-ease-soft),
-    box-shadow 360ms var(--v3-ease),
     transform 300ms var(--v3-ease);
 }
 
@@ -227,13 +211,11 @@ a {
 .showcase-panel img,
 .glass-tile img {
   transition: transform 700ms var(--v3-ease);
-  will-change: transform;
 }
 
 .glass-tile {
   transition:
     transform 420ms var(--v3-ease),
-    box-shadow 420ms var(--v3-ease),
     border-color 300ms var(--v3-ease-soft);
 }
 
@@ -246,21 +228,19 @@ a {
 .js.has-reveal .privacy-grid,
 .js.has-reveal .final {
   transition:
-    opacity 900ms var(--v3-ease),
-    transform 900ms var(--v3-ease);
-  will-change: opacity, transform;
+    opacity 560ms var(--v3-ease),
+    transform 560ms var(--v3-ease);
 }
 
-.card-grid .glass-tile:nth-child(2) { transition-delay: 70ms; }
-.card-grid .glass-tile:nth-child(3) { transition-delay: 140ms; }
-.card-grid .glass-tile:nth-child(4) { transition-delay: 210ms; }
+.card-grid .glass-tile:nth-child(2) { transition-delay: 50ms; }
+.card-grid .glass-tile:nth-child(3) { transition-delay: 100ms; }
+.card-grid .glass-tile:nth-child(4) { transition-delay: 150ms; }
 
 /* Header state change glides instead of snapping. */
 header, .site-header, .nav {
   transition:
     background-color 400ms var(--v3-ease-soft),
     box-shadow 400ms var(--v3-ease),
-    backdrop-filter 400ms var(--v3-ease-soft);
 }
 
 /* Final-CTA logo: soft accent glow, gentle lift on hover. */
@@ -269,7 +249,6 @@ header, .site-header, .nav {
     transform 420ms var(--v3-ease),
     box-shadow 420ms var(--v3-ease);
   box-shadow: var(--shadow-small), 0 0 34px rgba(229, 153, 101, 0.28);
-  will-change: transform;
 }
 
 .final img:hover {
@@ -331,12 +310,10 @@ header, .site-header, .nav {
 }
 
 /* 5 ── Hand-drawn doodles: study/focus theme, dusk-orange ink. */
-.v3-doodle { color: var(--accent); pointer-events: none; opacity: .75; will-change: transform, opacity; }
-.v3-doodle path, .v3-doodle rect { stroke-dasharray: 320; stroke-dashoffset: 320; animation: v3-draw 1.6s var(--v3-ease) .5s forwards; }
-@keyframes v3-draw { to { stroke-dashoffset: 0; } }
-.v3-doodle-sparkle { position: absolute; top: -34px; right: 6%; width: 46px; animation: v3-doodle-float 6s ease-in-out infinite alternate; }
-.v3-doodle-coffee { position: absolute; top: -36px; left: -4px; width: 36px; animation: v3-doodle-float 7s ease-in-out infinite alternate-reverse; }
-.v3-doodle-coffee .v3-steam { animation: v3-steam 2.6s ease-in-out infinite; }
+.v3-doodle { color: var(--accent); pointer-events: none; opacity: .75; }
+.v3-doodle path, .v3-doodle rect { stroke-dashoffset: 0; }
+.v3-doodle-sparkle { position: absolute; top: -34px; right: 6%; width: 46px; }
+.v3-doodle-coffee { position: absolute; top: -36px; left: -4px; width: 36px; }
 @keyframes v3-steam { 0%,100% { opacity: .35; transform: translateY(1px);} 50% { opacity: 1; transform: translateY(-2px);} }
 .v3-handnote {
   position: absolute; top: -30px; left: 38px; transform: rotate(-4deg);
@@ -344,8 +321,8 @@ header, .site-header, .nav {
   color: var(--accent-hover); opacity: .85; pointer-events: none; white-space: nowrap;
   animation: v3-doodle-float 7s ease-in-out infinite alternate-reverse;
 }
-.v3-doodle-phones { display: block; width: 58px; margin-bottom: 10px; animation: v3-doodle-float 6.5s ease-in-out infinite alternate; }
-.v3-doodle-pencil { display: block; width: 52px; margin-bottom: 12px; animation: v3-doodle-float 7.5s ease-in-out infinite alternate-reverse; }
+.v3-doodle-phones { display: block; width: 58px; margin-bottom: 10px; }
+.v3-doodle-pencil { display: block; width: 52px; margin-bottom: 12px; }
 .v3-doodle-squiggle { display: block; width: 170px; margin: 14px auto 0; opacity: .6; }
 @keyframes v3-doodle-float { from { transform: translate3d(0,0,0) rotate(-1.5deg);} to { transform: translate3d(0,-6px,0) rotate(1.5deg);} }
 html.v3-paused .v3-doodle, html.v3-paused .v3-handnote { animation-play-state: paused; }
@@ -356,5 +333,5 @@ html.v3-paused .v3-doodle, html.v3-paused .v3-handnote { animation-play-state: p
   .v3-gta-text { font-size: .85rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .v3-doodle, .v3-handnote, .v3-doodle path, .v3-doodle rect { animation: none !important; stroke-dashoffset: 0; }
+  .v3-doodle, .v3-handnote, .v3-doodle path, .v3-doodle rect { stroke-dashoffset: 0; }
 }
