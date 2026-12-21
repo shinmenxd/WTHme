@@ -294,23 +294,15 @@ html[data-theme='dark'] .timer-edit-error {
 
 /* stats and inputs in dark mode */
 html[data-theme='dark'] .stat-tile {
-  border-color: var(--line);
+  border: 1px solid var(--line);
+  background: rgba(25, 30, 38, 0.72);
 }
 
-html[data-theme='dark'] .stat-tile:nth-child(1) {
-  background: rgba(58, 169, 129, 0.2);
-}
-
-html[data-theme='dark'] .stat-tile:nth-child(2) {
-  background: rgba(240, 139, 98, 0.15);
-}
-
-html[data-theme='dark'] .stat-tile:nth-child(3) {
-  background: rgba(233, 180, 90, 0.14);
-}
-
+html[data-theme='dark'] .stat-tile:nth-child(1),
+html[data-theme='dark'] .stat-tile:nth-child(2),
+html[data-theme='dark'] .stat-tile:nth-child(3),
 html[data-theme='dark'] .stat-tile:nth-child(4) {
-  background: rgba(111, 157, 139, 0.18);
+  background: rgba(25, 30, 38, 0.72);
 }
 
 html[data-theme='dark'] .stat-label {
@@ -318,13 +310,13 @@ html[data-theme='dark'] .stat-label {
 }
 
 html[data-theme='dark'] .stat-label svg {
-  color: #7bd6b6;
+  color: var(--clay);
 }
 
 html[data-theme='dark'] .text-input,
 html[data-theme='dark'] .task-form .text-input {
   border-color: var(--line);
-  background: #0f1b17;
+  background: rgba(14, 17, 22, 0.86);
   color: var(--ink);
 }
 
@@ -334,25 +326,32 @@ html[data-theme='dark'] .text-input::placeholder {
 
 html[data-theme='dark'] .task-row {
   border-color: var(--line);
-  background: #172822;
+  background: rgba(24, 29, 36, 0.78);
 }
 
 html[data-theme='dark'] .room-mini,
 html[data-theme='dark'] .room-card,
 html[data-theme='dark'] .room-list li {
   border-color: var(--line);
-  background: #172822;
+  background: rgba(24, 29, 36, 0.78);
 }
 
 html[data-theme='dark'] .room-mini:hover {
   border-color: var(--line-strong);
-  background: #1d322b;
+  background: rgba(32, 39, 49, 0.88);
 }
 
 html[data-theme='dark'] .room-mini-icon {
   border-color: var(--line);
   background: var(--surface);
-  color: #7bd6b6;
+  color: var(--clay);
+}
+
+html[data-theme='dark'] .voice-stage {
+  border-color: var(--line);
+  background:
+    radial-gradient(480px 260px at 88% 12%, rgba(201, 125, 86, 0.18), transparent 70%),
+    rgba(22, 27, 34, 0.82);
 }
 
 /* chat in dark mode */

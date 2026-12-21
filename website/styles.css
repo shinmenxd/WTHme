@@ -742,10 +742,10 @@ button:disabled {
   }
 }
 
-/* Custom rounded cursor */
+/* Custom rounded vector cursor */
 html,
 body {
-  cursor: url('assets/cursor-default.png') 4 4, auto;
+  cursor: url('assets/cursor-default.svg') 4 3, auto;
 }
 
 a,
@@ -755,5 +755,5 @@ button,
 summary,
 select,
 label[for] {
-  cursor: url('assets/cursor-pointer.png') 4 4, pointer;
+  cursor: url('assets/cursor-pointer.svg') 4 3, pointer;
 }
