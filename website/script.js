@@ -165,6 +165,30 @@
     });
   }
 
+  /* Keep the hero identical to the approved preview: notes sit below the app window. */
+  (function moveHeroNotes() {
+    var mock = document.querySelector(".app-mock");
+    if (!mock) return;
+    var box = document.createElement("div");
+    box.className = "hero-notes";
+    document.querySelectorAll(".panel-note").forEach(function (note) { box.appendChild(note); });
+    var release = document.querySelector(".release-line");
+    if (release) box.appendChild(release);
+    mock.after(box);
+    function syncNotes() {
+      box.querySelectorAll(".panel-note").forEach(function (note, i) {
+        var panel = document.querySelectorAll("[data-platform-panel]")[i];
+        note.hidden = !panel || panel.hidden;
+      });
+    }
+    document.querySelectorAll("[data-platform-tab]").forEach(function (tab) {
+      tab.addEventListener("click", function () { setTimeout(syncNotes, 0); });
+    });
+    setTimeout(syncNotes, 0);
+    setTimeout(syncNotes, 600);
+    new MutationObserver(syncNotes).observe(document.querySelector(".download-box"), { attributes: true, subtree: true, attributeFilter: ["hidden"] });
+  })();
+
   initThemeToggle();
   detectPlatform();
   refreshLatestRelease();
