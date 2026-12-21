@@ -144,7 +144,8 @@ test('task time totals, completion and focus-session limits', () => {
 test('leaderboard totals by range and excludes users who opted out', () => {
   userB = store.createUser({ username: 'statb', displayName: 'Stat B', passwordHash: 'x' });
   userC = store.createUser({ username: 'statc', displayName: 'Stat C', passwordHash: 'x' });
-  const now = new Date();
+  // Use a mid-week reference date so "yesterday" stays in the same Monday-start week.
+  const now = new Date(2026, 11, 23, 12, 0, 0);
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0);
   const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 15, 12, 0, 0);
 

@@ -111,6 +111,24 @@
     window.addEventListener("scroll", sync, { passive: true });
   }
 
+  function initShowcaseTabs() {
+    var shotTabs = Array.prototype.slice.call(document.querySelectorAll("[data-shot-tab]"));
+    var shotPanels = Array.prototype.slice.call(document.querySelectorAll("[data-shot-panel]"));
+    if (!shotTabs.length) return;
+
+    shotTabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var key = tab.getAttribute("data-shot-tab");
+        shotTabs.forEach(function (item) {
+          item.setAttribute("aria-selected", item === tab ? "true" : "false");
+        });
+        shotPanels.forEach(function (panel) {
+          panel.hidden = panel.getAttribute("data-shot-panel") !== key;
+        });
+      });
+    });
+  }
+
   function initScrollReveal() {
     if (
       typeof IntersectionObserver === "undefined" ||
@@ -120,11 +138,11 @@
     }
 
     var targets = document.querySelectorAll(
-      ".section-heading, .feature-row, .card-grid article, .shot-wide, .privacy-grid, .final"
+      ".section-heading, .showcase-stage, .glass-tile, .privacy-grid, .final"
     );
     if (!targets.length) return;
 
-    document.documentElement.classList.add("has-reveal");
+    document.documentElement.classList.add("js", "has-reveal");
 
     var observer = new IntersectionObserver(
       function (entries) {
@@ -227,5 +245,6 @@
   detectPlatform();
   refreshLatestRelease();
   initHeaderScroll();
+  initShowcaseTabs();
   initScrollReveal();
 })();

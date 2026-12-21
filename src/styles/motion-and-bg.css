@@ -865,3 +865,29 @@ html[data-theme='dark'] .brand-lockup-light {
 html[data-theme='dark'] .brand-lockup-dark {
   display: block;
 }
+
+/* Dusk Glass App UI alignment: Ranade display + Plus Jakarta Sans body, frosted cards, clean borderless topbar */
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
+h1,
+h2,
+h3,
+.timer-time,
+.stopwatch-time {
+  font-family: 'Ranade', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.topbar {
+  border-bottom: none;
+}
+
+html[data-theme='dark'] .card,
+html[data-theme='dark'] .timer-card,
+html[data-theme='dark'] .main-nav,
+html[data-theme='dark'] .profile-dialog,
+html[data-theme='dark'] .user-chip {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
