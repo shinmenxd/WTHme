@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="GTA V">
+  <defs>
+    <linearGradient id="v" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fce62"/>
+      <stop offset="0.45" stop-color="#4d8f2f"/>
+      <stop offset="1" stop-color="#2e5c1c"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f3e3"/>
+      <stop offset="1" stop-color="#d9d2b8"/>
+    </linearGradient>
+  </defs>
+  <!-- Serif V emblem -->
+  <path d="M8 14h30l22 62 22-62h30L72 112H48z" fill="url(#v)" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M38 14l22 62-6 20L24 22z" fill="#ffffff" opacity="0.18"/>
+  <!-- Ribbon -->
+  <path d="M6 44c18-8 36-4 54 0s36 8 54 0l-6 20c-16 7-32 3-48 0s-32-7-48 0z" fill="url(#ribbon)" stroke="#0d0d0d" stroke-width="4" stroke-linejoin="round"/>
+  <text x="60" y="60" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="17" font-weight="700" letter-spacing="3" fill="#1c1c1c">FIVE</text>
+</svg>

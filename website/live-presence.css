@@ -1,0 +1,360 @@
+/* Preview v3 (revised) — additive touches only, layered over live styles.css.
+   Layout, colours and typography stay exactly as the live dusk design.
+   Motion: transform/opacity only, one shared Apple-like easing curve. */
+
+:root {
+  --v3-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --v3-ease-soft: cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+/* Smooth anchor scrolling (native, compositor-friendly). */
+html { scroll-behavior: smooth; }
+
+/* 1 ── Gentle float on the hero screenshot stack.
+   Runs after the existing hero-rise entrance; pointer-tilt lives on the
+   inner frames, so the two never fight over transform. */
+.glass-stack {
+  animation:
+    hero-rise 720ms var(--v3-ease) 80ms both,
+    v3-stack-float 7.5s ease-in-out 1.3s infinite alternate;
+  will-change: transform;
+}
+
+@keyframes v3-stack-float {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, -6px, 0); }
+}
+
+.glass-frame-front,
+.glass-frame-back {
+  transition: transform 600ms var(--v3-ease);
+  will-change: transform;
+}
+
+/* 2 ── Floating glass presence chips over the hero screenshot. */
+.v3-presence-chip {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 15px 9px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(18, 20, 27, 0.72);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 38px -14px rgba(0, 0, 0, 0.8);
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.v3-chip-tracking {
+  top: 14px;
+  left: -12px;
+  animation:
+    v3-chip-in 700ms var(--v3-ease) 780ms both,
+    v3-chip-float 6.4s ease-in-out 1.6s infinite alternate;
+}
+
+.v3-chip-typing {
+  left: 6px;
+  bottom: 30px;
+  animation:
+    v3-chip-in 700ms var(--v3-ease) 980ms both,
+    v3-chip-float 7.2s ease-in-out 1.8s infinite alternate-reverse;
+}
+
+@keyframes v3-chip-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.95); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes v3-chip-float {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, -7px, 0); }
+}
+
+.v3-chip-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  flex: none;
+}
+
+.v3-chip-typing .v3-chip-avatar {
+  background: rgba(140, 164, 214, 0.9);
+  color: #101623;
+}
+
+/* GTA logo in the tracking chip, replacing the "GTA 5" text. */
+.v3-chip-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.v3-chip-label { color: var(--ink-soft); font-weight: 500; }
+
+.v3-chip-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-hover);
+  font-weight: 700;
+}
+
+.v3-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7fd08c;
+  flex: none;
+  animation: v3-dot-pulse 2.4s var(--v3-ease-soft) infinite;
+}
+
+@keyframes v3-dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(127, 208, 140, 0.45); transform: scale(1); }
+  55%      { box-shadow: 0 0 0 6px rgba(127, 208, 140, 0); transform: scale(1.15); }
+}
+
+.v3-typing-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.v3-typing-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  animation: v3-typing-bounce 1.4s var(--v3-ease-soft) infinite;
+  will-change: transform, opacity;
+}
+
+.v3-typing-dots i:nth-child(2) { animation-delay: 0.16s; }
+.v3-typing-dots i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes v3-typing-bounce {
+  0%, 60%, 100% { transform: translate3d(0, 0, 0); opacity: 0.45; }
+  30%           { transform: translate3d(0, -4px, 0); opacity: 1; }
+}
+
+/* Pause every v3 animation while the tab is hidden (class set in JS). */
+html.v3-paused .glass-stack,
+html.v3-paused .v3-presence-chip,
+html.v3-paused .v3-live-dot,
+html.v3-paused .v3-typing-dots i {
+  animation-play-state: paused;
+}
+
+/* 3 ── Extremely smooth interactions everywhere.
+   Same easing curve and slightly longer durations so nothing snaps. */
+.button,
+.nav-download,
+.platform-tab,
+.showcase-tab,
+.glass-tile,
+.footer-pill,
+a {
+  transition-timing-function: var(--v3-ease);
+}
+
+.button {
+  transition:
+    transform 320ms var(--v3-ease),
+    box-shadow 320ms var(--v3-ease),
+    background-color 240ms var(--v3-ease-soft),
+    border-color 240ms var(--v3-ease-soft),
+    color 240ms var(--v3-ease-soft);
+  will-change: transform;
+}
+
+.button:hover { transform: translate3d(0, -2px, 0); }
+.button:active { transform: translate3d(0, 1px, 0) scale(0.98); transition-duration: 120ms; }
+
+.platform-tab {
+  transition:
+    background-color 260ms var(--v3-ease-soft),
+    color 260ms var(--v3-ease-soft),
+    box-shadow 340ms var(--v3-ease),
+    transform 280ms var(--v3-ease);
+}
+
+.platform-tab:hover { transform: translate3d(0, -1px, 0); }
+.platform-tab:active { transform: translate3d(0, 1px, 0) scale(0.97); transition-duration: 120ms; }
+
+.platform-panel {
+  animation: v3-panel-in 480ms var(--v3-ease) both;
+}
+
+@keyframes v3-panel-in {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.showcase-tab {
+  transition:
+    background-color 280ms var(--v3-ease-soft),
+    color 280ms var(--v3-ease-soft),
+    box-shadow 360ms var(--v3-ease),
+    transform 300ms var(--v3-ease);
+}
+
+.showcase-tab:hover { transform: translate3d(0, -1px, 0); }
+.showcase-tab:active { transform: translate3d(0, 1px, 0) scale(0.97); transition-duration: 120ms; }
+
+.showcase-tab[aria-selected="true"] {
+  box-shadow: 0 10px 24px -10px rgba(229, 153, 101, 0.55);
+}
+
+.showcase-panel {
+  animation: v3-panel-in 560ms var(--v3-ease) both;
+}
+
+.showcase-panel img,
+.glass-tile img {
+  transition: transform 700ms var(--v3-ease);
+  will-change: transform;
+}
+
+.glass-tile {
+  transition:
+    transform 420ms var(--v3-ease),
+    box-shadow 420ms var(--v3-ease),
+    border-color 300ms var(--v3-ease-soft);
+}
+
+.glass-tile:hover { transform: translate3d(0, -4px, 0); }
+
+/* Scroll reveals: longer, softer, staggered. */
+.js.has-reveal .section-heading,
+.js.has-reveal .showcase-stage,
+.js.has-reveal .glass-tile,
+.js.has-reveal .privacy-grid,
+.js.has-reveal .final {
+  transition:
+    opacity 900ms var(--v3-ease),
+    transform 900ms var(--v3-ease);
+  will-change: opacity, transform;
+}
+
+.card-grid .glass-tile:nth-child(2) { transition-delay: 70ms; }
+.card-grid .glass-tile:nth-child(3) { transition-delay: 140ms; }
+.card-grid .glass-tile:nth-child(4) { transition-delay: 210ms; }
+
+/* Header state change glides instead of snapping. */
+header, .site-header, .nav {
+  transition:
+    background-color 400ms var(--v3-ease-soft),
+    box-shadow 400ms var(--v3-ease),
+    backdrop-filter 400ms var(--v3-ease-soft);
+}
+
+/* Final-CTA logo: soft accent glow, gentle lift on hover. */
+.final img {
+  transition:
+    transform 420ms var(--v3-ease),
+    box-shadow 420ms var(--v3-ease);
+  box-shadow: var(--shadow-small), 0 0 34px rgba(229, 153, 101, 0.28);
+  will-change: transform;
+}
+
+.final img:hover {
+  transform: translate3d(0, -3px, 0) scale(1.04);
+  box-shadow: var(--shadow-small), 0 0 48px rgba(229, 153, 101, 0.42);
+}
+
+/* Mobile: keep chips fully inside the stack, slightly smaller. */
+@media (max-width: 640px) {
+  .v3-presence-chip {
+    font-size: 0.8rem;
+    padding: 8px 13px 8px 9px;
+    gap: 8px;
+  }
+  .v3-chip-tracking { top: 8px; left: 0; }
+  .v3-chip-typing { left: 0; bottom: 44px; }
+  .v3-chip-logo { width: 20px; height: 20px; }
+}
+
+/* Reduced motion: everything sits still, fully visible. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .glass-stack,
+  .v3-presence-chip,
+  .v3-live-dot,
+  .v3-typing-dots i,
+  .platform-panel,
+  .showcase-panel {
+    animation: none !important;
+  }
+  .v3-presence-chip {
+    opacity: 1;
+    transform: none;
+  }
+  .button:hover, .button:active,
+  .platform-tab:hover, .platform-tab:active,
+  .showcase-tab:hover, .showcase-tab:active,
+  .glass-tile:hover,
+  .final img:hover {
+    transform: none;
+  }
+  .js.has-reveal .section-heading,
+  .js.has-reveal .showcase-stage,
+  .js.has-reveal .glass-tile,
+  .js.has-reveal .privacy-grid,
+  .js.has-reveal .final {
+    transition: none;
+  }
+}
+
+/* 4 ── GTA V chip: emblem + GTA-style lettering. */
+.v3-chip-logo { width: 27px; height: 27px; border-radius: 0; box-shadow: none; filter: drop-shadow(0 2px 5px rgba(0,0,0,.55)); }
+.v3-gta-text {
+  font-family: "Arial Black", "Plus Jakarta Sans", sans-serif;
+  font-weight: 900; font-style: italic; letter-spacing: .02em;
+  color: #fff; font-size: .92rem; line-height: 1;
+  -webkit-text-stroke: .6px #000;
+  text-shadow: 1.5px 1.5px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 0 3px 8px rgba(0,0,0,.5);
+}
+
+/* 5 ── Hand-drawn doodles: study/focus theme, dusk-orange ink. */
+.v3-doodle { color: var(--accent); pointer-events: none; opacity: .75; will-change: transform, opacity; }
+.v3-doodle path, .v3-doodle rect { stroke-dasharray: 320; stroke-dashoffset: 320; animation: v3-draw 1.6s var(--v3-ease) .5s forwards; }
+@keyframes v3-draw { to { stroke-dashoffset: 0; } }
+.v3-doodle-sparkle { position: absolute; top: -34px; right: 6%; width: 46px; animation: v3-doodle-float 6s ease-in-out infinite alternate; }
+.v3-doodle-coffee { position: absolute; top: -36px; left: -4px; width: 36px; animation: v3-doodle-float 7s ease-in-out infinite alternate-reverse; }
+.v3-doodle-coffee .v3-steam { animation: v3-steam 2.6s ease-in-out infinite; }
+@keyframes v3-steam { 0%,100% { opacity: .35; transform: translateY(1px);} 50% { opacity: 1; transform: translateY(-2px);} }
+.v3-handnote {
+  position: absolute; top: -30px; left: 38px; transform: rotate(-4deg);
+  font-family: "Segoe Print", "Bradley Hand", cursive; font-size: .95rem;
+  color: var(--accent-hover); opacity: .85; pointer-events: none; white-space: nowrap;
+  animation: v3-doodle-float 7s ease-in-out infinite alternate-reverse;
+}
+.v3-doodle-phones { display: block; width: 58px; margin-bottom: 10px; animation: v3-doodle-float 6.5s ease-in-out infinite alternate; }
+.v3-doodle-pencil { display: block; width: 52px; margin-bottom: 12px; animation: v3-doodle-float 7.5s ease-in-out infinite alternate-reverse; }
+.v3-doodle-squiggle { display: block; width: 170px; margin: 14px auto 0; opacity: .6; }
+@keyframes v3-doodle-float { from { transform: translate3d(0,0,0) rotate(-1.5deg);} to { transform: translate3d(0,-6px,0) rotate(1.5deg);} }
+html.v3-paused .v3-doodle, html.v3-paused .v3-handnote { animation-play-state: paused; }
+@media (max-width: 640px) {
+  .v3-doodle-sparkle { width: 34px; top: -26px; right: 2%; }
+  .v3-doodle-coffee, .v3-handnote { display: none; }
+  .v3-chip-logo { width: 24px; height: 24px; }
+  .v3-gta-text { font-size: .85rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v3-doodle, .v3-handnote, .v3-doodle path, .v3-doodle rect { animation: none !important; stroke-dashoffset: 0; }
+}
