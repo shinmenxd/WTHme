@@ -1,21 +1,21 @@
 /* Hallmark v2.0.0 · custom · idea: "Dusk top-notch bar without bottom border and Dusk translucent glass cards over warm dusk horizon, Darkroom print-black lower band, Bloom Ranade type, and Coral stacked shots" */
 :root {
   color-scheme: dark;
-  --bg: #0c0e12;
+  --bg: #090b0f;
   --dusk-top: #1d222b;
   --dusk-horizon: #c97d56;
-  --surface: rgba(20, 24, 30, 0.72);
-  --surface-strong: rgba(22, 27, 34, 0.88);
-  --surface-solid: #14181f;
-  --ink: #f4f1ea;
-  --ink-soft: #c4c9d0;
-  --muted: #8b949e;
-  --line: rgba(255, 255, 255, 0.11);
+  --surface: rgba(255, 255, 255, 0.045);
+  --surface-strong: rgba(255, 255, 255, 0.075);
+  --surface-solid: rgba(255, 255, 255, 0.035);
+  --ink: #f5f2eb;
+  --ink-soft: rgba(245, 242, 235, 0.74);
+  --muted: rgba(245, 242, 235, 0.5);
+  --line: rgba(255, 255, 255, 0.12);
   --line-strong: rgba(255, 255, 255, 0.2);
   --accent: #e59965;
   --accent-hover: #eeab7c;
   --accent-ink: #17100b;
-  --sage: #73b896;
+  --sage: #e59965;
   --font-display: 'Ranade', 'Plus Jakarta Sans', system-ui, sans-serif;
   --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
   --shadow: 0 32px 72px -26px rgba(0, 0, 0, 0.82);
@@ -41,7 +41,11 @@ body {
   min-width: 320px;
   overflow-x: clip;
   color: var(--ink);
-  background: var(--bg);
+  background:
+    radial-gradient(740px 460px at 80% 14%, rgba(229, 153, 101, 0.28), transparent 62%),
+    radial-gradient(620px 460px at 16% 84%, rgba(114, 140, 198, 0.2), transparent 64%),
+    var(--bg);
+  background-attachment: fixed;
   font-family: var(--font-body);
   font-size: 16px;
   line-height: 1.6;
@@ -487,13 +491,12 @@ button:disabled {
 
 .showcase-stage {
   padding: 28px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: 24px;
-  background:
-    radial-gradient(620px 280px at 84% 18%, color-mix(in srgb, var(--dusk-horizon) 20%, transparent), transparent 70%),
-    var(--surface);
-  backdrop-filter: blur(18px);
-  box-shadow: var(--shadow);
+  background: var(--surface);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), var(--shadow);
 }
 
 .showcase-panel {
@@ -533,9 +536,11 @@ button:disabled {
 .glass-tile {
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--surface);
-  backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), var(--shadow-small);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
 }
 
@@ -557,7 +562,8 @@ button:disabled {
 /* Privacy */
 .privacy {
   border-block: 1px solid var(--line);
-  background: var(--surface-solid);
+  background: rgba(255, 255, 255, 0.02);
+  backdrop-filter: blur(18px);
 }
 
 .privacy-grid {

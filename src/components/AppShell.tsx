@@ -99,6 +99,15 @@ export function AppShell() {
   }, [notice]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [bgOpen, setBgOpen] = useState(false);
+
+  useEffect(() => {
+    const openStudio = () => {
+      setProfileOpen(false);
+      setBgOpen(true);
+    };
+    window.addEventListener('wthme:open-bg-studio', openStudio);
+    return () => window.removeEventListener('wthme:open-bg-studio', openStudio);
+  }, []);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
   );

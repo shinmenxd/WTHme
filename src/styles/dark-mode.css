@@ -31,10 +31,11 @@ html[data-theme='dark'] {
 
 html[data-theme='dark'] body {
   background:
-    radial-gradient(640px 420px at 78% 12%, rgba(229, 153, 101, 0.26), transparent 62%),
-    radial-gradient(560px 420px at 18% 82%, rgba(114, 140, 198, 0.18), transparent 64%),
-    radial-gradient(420px 320px at 52% 46%, rgba(229, 153, 101, 0.1), transparent 68%),
+    radial-gradient(740px 460px at 80% 14%, rgba(229, 153, 101, 0.34), transparent 62%),
+    radial-gradient(620px 460px at 16% 84%, rgba(114, 140, 198, 0.22), transparent 64%),
+    radial-gradient(460px 340px at 52% 48%, rgba(229, 153, 101, 0.12), transparent 68%),
     var(--bg);
+  background-attachment: fixed;
 }
 
 html[data-theme='dark'] ::selection {

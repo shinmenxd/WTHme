@@ -37,10 +37,23 @@ html[data-theme='dark'] .text-input {
 
 html[data-theme='dark'] .profile-dialog {
   border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(14, 17, 23, 0.78);
+  background: rgba(12, 15, 21, 0.78);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 28px 64px rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(30px) saturate(155%);
   -webkit-backdrop-filter: blur(30px) saturate(155%);
+}
+
+html[data-theme='dark'] .account-block,
+html[data-theme='dark'] .profile-photo-row,
+html[data-theme='dark'] .profile-check,
+html[data-theme='dark'] .setting-row {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme='dark'] .switch input:checked + .switch-track {
+  background: var(--clay);
 }
 
 /* Clean Focus / Short break / Long break segmented bar */

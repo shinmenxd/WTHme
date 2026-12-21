@@ -153,6 +153,13 @@ function AppearanceSettings() {
           )}
           {background ? 'Change picture' : 'Add picture'}
         </button>
+        <button
+          type="button"
+          className="btn btn-soft btn-small"
+          onClick={() => window.dispatchEvent(new CustomEvent('wthme:open-bg-studio'))}
+        >
+          Lightroom Studio
+        </button>
         {background && (
           <button
             type="button"
