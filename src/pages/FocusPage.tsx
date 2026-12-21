@@ -643,8 +643,11 @@ export function FocusPage() {
     <>
       <div className="page-head">
         <div>
-          <h1>
+          <h1 className="greeting-with-doodle">
             {timeOfDayGreeting()}, {firstName(user.displayName)}.
+            <svg className="app-doodle-spark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <path d="M14 3L15.8 10.2L23 12L15.8 13.8L14 21L12.2 13.8L5 12L12.2 10.2L14 3Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+            </svg>
           </h1>
           <p className="page-sub">
             Pick one task. Start a {focusMinutes}-minute round. Let the timer hold the rest.

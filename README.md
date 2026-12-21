@@ -67,7 +67,7 @@ or connects the desktop app to it from **Server settings**. See
 ## What is inside
 
 <p align="center">
-  <img src="docs/images/focus.png?v=1.3.4" alt="Wthme focus page in dark theme: Pomodoro timer, Special Focus Mode, today's stats, and study rooms" width="100%" />
+  <img src="docs/images/focus.png?v=1.3.5" alt="Wthme focus page in dark theme: Pomodoro timer, Special Focus Mode, today's stats, and study rooms" width="100%" />
 </p>
 
 ### Focus timer, stopwatch and tasks
@@ -95,7 +95,7 @@ or connects the desktop app to it from **Server settings**. See
 ### Study rooms
 
 <p align="center">
-  <img src="docs/images/room.png?v=1.3.4" alt="Wthme study room in dark theme: live voice call stage, shared room timer, and room controls" width="100%" />
+  <img src="docs/images/room.png?v=1.3.5" alt="Wthme study room in dark theme: live voice call stage, shared room timer, and room controls" width="100%" />
 </p>
 
 - Public rooms anyone can join, and private rooms that need an invite link.
@@ -109,7 +109,7 @@ or connects the desktop app to it from **Server settings**. See
   and ownership transfer.
 
 <p align="center">
-  <img src="docs/images/friends.png?v=1.3.4" alt="Wthme Friends page in dark theme: unique @username handle, Add Friend form, and Friend List" width="100%" />
+  <img src="docs/images/friends.png?v=1.3.5" alt="Wthme Friends page in dark theme: unique @username handle, Add Friend form, and Friend List" width="100%" />
 </p>
 
 ### Friends, chat, voice calls and screen sharing
@@ -122,7 +122,7 @@ or connects the desktop app to it from **Server settings**. See
 ### Learning log
 
 <p align="center">
-  <img src="docs/images/learning.png?v=1.3.4" alt="Wthme learning log in dark theme: weekly totals, log form, public stats link, and CV summary" width="100%" />
+  <img src="docs/images/learning.png?v=1.3.5" alt="Wthme learning log in dark theme: weekly totals, log form, public stats link, and CV summary" width="100%" />
 </p>
 
 - Log time against tools, websites, courses, books, games and topics, with a
@@ -163,11 +163,11 @@ entries, even if a helper is still running.
 - **Background &amp; Lightroom Studio:** Pick from 5 curated presets (`Smoked Dusk`, `Amber Nebula`, `Twilight`, `Rose Ember`, `Copper`) or upload your own wallpaper — stored on your device only and never uploaded. Tune **Blur**, **Brightness**, **Contrast**, **Saturation**, **Warmth**, and **Dim overlay** in real time behind translucent glass.
 
 <p align="center">
-  <img src="docs/images/settings.png?v=1.3.4" alt="WTHme Background & Lightroom Studio in Smoked Dusk Glass" width="100%" />
+  <img src="docs/images/settings.png?v=1.3.5" alt="WTHme Background & Lightroom Studio in Smoked Dusk Glass" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/images/glass.png?v=1.3.4" alt="WTHme Smoked Dusk Glass over a custom backdrop" width="100%" />
+  <img src="docs/images/glass.png?v=1.3.5" alt="WTHme Smoked Dusk Glass over a custom backdrop" width="100%" />
 </p>
 
 ### Private chat &amp; Compare leaderboard
@@ -176,11 +176,11 @@ entries, even if a helper is still running.
 - **Compare leaderboard** to track daily/weekly focus hours and streaks alongside friends (with opt-in privacy).
 
 <p align="center">
-  <img src="docs/images/chat.png?v=1.3.4" alt="WTHme private chat and direct voice call view in Smoked Dusk Glass" width="100%" />
+  <img src="docs/images/chat.png?v=1.3.5" alt="WTHme private chat and direct voice call view in Smoked Dusk Glass" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/images/compare.png?v=1.3.4" alt="WTHme Compare leaderboard in Smoked Dusk Glass" width="100%" />
+  <img src="docs/images/compare.png?v=1.3.5" alt="WTHme Compare leaderboard in Smoked Dusk Glass" width="100%" />
 </p>
 
 ### Accounts and privacy

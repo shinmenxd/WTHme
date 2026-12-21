@@ -1004,32 +1004,33 @@ html[data-theme='dark'] .chat-notice {
 }
 
 html[data-theme='dark'] {
-  --glass: rgba(18, 34, 29, 0.58);
-  --glass-strong: rgba(22, 42, 35, 0.76);
-  --glass-soft: rgba(255, 255, 255, 0.055);
-  --glass-line: rgba(255, 255, 255, 0.13);
-  --glass-shadow: 0 28px 70px -36px rgba(0, 0, 0, 0.82);
-  --accent: #2fbf8f;
-  --accent-bright: #4ad6a5;
+  --glass: rgba(255, 255, 255, 0.045);
+  --glass-strong: rgba(16, 19, 26, 0.78);
+  --glass-soft: rgba(255, 255, 255, 0.065);
+  --glass-line: rgba(255, 255, 255, 0.12);
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 28px 70px -36px rgba(0, 0, 0, 0.84);
+  --accent: #e59965;
+  --accent-bright: #f0ab7a;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',
     Inter, system-ui, sans-serif;
   letter-spacing: -0.011em;
   background:
-    radial-gradient(900px 560px at 8% -8%, rgba(88, 196, 157, 0.34), transparent 62%),
-    radial-gradient(820px 520px at 96% 0%, rgba(255, 183, 124, 0.30), transparent 58%),
-    radial-gradient(760px 620px at 52% 112%, rgba(116, 160, 255, 0.20), transparent 64%),
-    linear-gradient(145deg, #eef5ef 0%, #e7efe9 46%, #f3eadf 100%);
+    radial-gradient(900px 560px at 80% 10%, rgba(229, 153, 101, 0.18), transparent 62%),
+    radial-gradient(760px 560px at 15% 85%, rgba(130, 155, 215, 0.16), transparent 64%),
+    linear-gradient(145deg, #f6f3ed 0%, #efeae0 50%, #f5efe6 100%);
+  transition: background 420ms ease, color 300ms ease;
 }
 
 html[data-theme='dark'] body {
   background:
-    radial-gradient(900px 560px at 8% -8%, rgba(31, 145, 105, 0.30), transparent 62%),
-    radial-gradient(820px 520px at 96% 0%, rgba(150, 92, 45, 0.24), transparent 58%),
-    radial-gradient(760px 620px at 52% 112%, rgba(45, 86, 160, 0.24), transparent 64%),
-    linear-gradient(145deg, #07130f 0%, #0a1a15 48%, #101713 100%);
+    radial-gradient(740px 460px at 80% 14%, rgba(229, 153, 101, 0.34), transparent 62%),
+    radial-gradient(620px 460px at 16% 84%, rgba(114, 140, 198, 0.22), transparent 64%),
+    radial-gradient(460px 340px at 52% 48%, rgba(229, 153, 101, 0.12), transparent 68%),
+    #090b0f;
+  background-attachment: fixed;
 }
 
 body::before {
@@ -1141,8 +1142,9 @@ textarea,
 .btn-clay,
 .timer-main-btn {
   background: linear-gradient(145deg, var(--accent-bright), var(--accent));
-  box-shadow: 0 14px 30px -16px rgba(11, 107, 79, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  color: #17100b;
+  box-shadow: 0 14px 30px -16px rgba(229, 153, 101, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 .text-input,
