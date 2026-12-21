@@ -428,7 +428,11 @@ button:disabled {
 }
 
 .glass-frame-front img,
-.glass-frame-back img {
+.glass-frame-back img,
+.glass-card-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
   border-radius: 14px;
 }
 
