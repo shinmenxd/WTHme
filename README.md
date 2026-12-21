@@ -1,6 +1,6 @@
 <div align="center">
 
-# Wthme
+# WTHme
 
 ### Your quiet desk, built for real focus.
 
@@ -114,7 +114,7 @@ or connects the desktop app to it from **Server settings**. See
 
 ### Friends, chat, voice calls and screen sharing
 
-- **Friends & unique handles:** Every account has a unique `@username` handle (Discord-style). Add friends by handle, accept or decline requests, see live online/focusing status, and jump straight into a DM.
+- **Friends & unique handles:** Every account has a unique `@username` handle. Add friends by handle, accept or decline requests, see live online/focusing status, and jump straight into a DM.
 - **Special Focus Mode:** Choose which distractions stay on (calls, chat, notifications, leaderboard, friends' activity, sounds, minimal timer) and hide the rest until you switch it off.
 - **Chat & calls:** Member-only room chat and private messages with live typing indicators, plus WebRTC voice calls with mute, deafen, speaking indicators, and screen sharing (480p/15 FPS up to 1080p/60 FPS, defaulting to 720p/15 FPS).
 - **Safety:** Block and report controls for users, messages, and rooms. Admins review reports inside the app.
@@ -157,10 +157,17 @@ no window titles by default — and nothing is recorded until you tap Allow.
 Turn it off again any time in settings and the server stops saving tracker
 entries, even if a helper is still running.
 
-### Appearance
+### Appearance &amp; Background Studio
+
+- **Smoked Dusk Glass** across every page, with one-click light/dark mode saved in your browser.
+- **Background &amp; Lightroom Studio:** Pick from 5 curated presets (`Smoked Dusk`, `Amber Nebula`, `Twilight`, `Rose Ember`, `Copper`) or upload your own wallpaper — stored on your device only and never uploaded. Tune **Blur**, **Brightness**, **Contrast**, **Saturation**, **Warmth**, and **Dim overlay** in real time behind translucent glass.
 
 <p align="center">
-  <img src="docs/images/settings.png?v=1.3.4" alt="Wthme Background & Lightroom Studio in Smoked Dusk Glass" width="100%" />
+  <img src="docs/images/settings.png?v=1.3.4" alt="WTHme Background & Lightroom Studio in Smoked Dusk Glass" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/images/glass.png?v=1.3.4" alt="WTHme Smoked Dusk Glass over a custom backdrop" width="100%" />
 </p>
 
 ### Private chat &amp; Compare leaderboard
@@ -169,21 +176,11 @@ entries, even if a helper is still running.
 - **Compare leaderboard** to track daily/weekly focus hours and streaks alongside friends (with opt-in privacy).
 
 <p align="center">
-  <img src="docs/images/chat.png?v=1.3.4" alt="Wthme private chat and direct voice call view in Smoked Dusk Glass" width="100%" />
+  <img src="docs/images/chat.png?v=1.3.4" alt="WTHme private chat and direct voice call view in Smoked Dusk Glass" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/images/compare.png?v=1.3.4" alt="Wthme Compare leaderboard in Smoked Dusk Glass" width="100%" />
-</p>
-
-- Light and dark mode, saved in the browser.
-- Your own **background picture**: pick a photo in settings and the whole
-  app turns into translucent glass over it — cards, navigation and dialogs
-  blur the picture behind them, in both light and dark mode. The picture is
-  stored on your device only and is never uploaded.
-
-<p align="center">
-  <img src="docs/images/glass.png?v=1.3.4" alt="Glass mode: the focus page as translucent dark glass panels over a custom dusk background picture" width="100%" />
+  <img src="docs/images/compare.png?v=1.3.4" alt="WTHme Compare leaderboard in Smoked Dusk Glass" width="100%" />
 </p>
 
 ### Accounts and privacy
