@@ -1091,3 +1091,144 @@ main{padding:86px 24px 96px}
   .nav-download{padding:8px 12px}
 }
 @media(max-width:430px){.nav-links a:first-child{display:none}}
+
+/* Animation polish — one easing/duration language, transform+opacity only */
+:root{
+  --ease-out:cubic-bezier(.22,1,.36,1);
+  --ease-soft:cubic-bezier(.32,.72,.24,1);
+  --dur-fast:180ms; --dur-med:320ms; --dur-slow:560ms;
+}
+html{scroll-padding-top:96px}
+.section,.final,.hero{scroll-margin-top:96px}
+
+/* Notch bar: gentle entrance, smooth scrolled state */
+@keyframes notch-in{
+  from{opacity:0;transform:translate(-50%,-14px) scale(.97)}
+  to{opacity:1;transform:translate(-50%,0) scale(1)}
+}
+.site-header{
+  animation:notch-in 620ms var(--ease-out) both;
+  transition:box-shadow var(--dur-med) var(--ease-soft),border-color var(--dur-med) var(--ease-soft),background-color var(--dur-med) var(--ease-soft);
+  will-change:transform,opacity;
+}
+.site-header[data-scrolled="true"]{
+  box-shadow:0 22px 48px -20px rgba(20,20,20,.45),inset 0 1px 0 rgba(255,255,255,.35);
+}
+:root[data-theme="dark"] .site-header[data-scrolled="true"]{
+  box-shadow:0 22px 48px -18px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.08);
+}
+.nav-links a,.nav-github,.nav-download{
+  transition:color var(--dur-fast) var(--ease-soft),background-color var(--dur-fast) var(--ease-soft),transform var(--dur-fast) var(--ease-soft);
+}
+.nav-github:hover{transform:translateY(-1px)}
+.nav-github:active,.nav-download:active{transform:scale(.96)}
+.nav-download:hover{transform:translateY(-1px)}
+
+/* Theme toggle: icon morph */
+.theme-toggle button{
+  transition:background-color var(--dur-med) var(--ease-soft),color var(--dur-med) var(--ease-soft),transform var(--dur-fast) var(--ease-soft);
+}
+.theme-toggle button:active{transform:scale(.92)}
+.theme-toggle button svg{
+  transition:transform 420ms var(--ease-out),opacity var(--dur-fast) var(--ease-soft);
+}
+.theme-toggle button[aria-pressed="true"] svg{transform:rotate(40deg) scale(1.08)}
+.theme-toggle button[data-theme-choice="dark"][aria-pressed="true"] svg{transform:rotate(-24deg) scale(1.08)}
+
+/* Smooth theme switch: brief class so every surface cross-fades together,
+   never on first load and never for layout properties */
+html.theme-animating *,html.theme-animating *::before,html.theme-animating *::after{
+  transition:background-color 380ms var(--ease-soft),color 380ms var(--ease-soft),
+    border-color 380ms var(--ease-soft),box-shadow 380ms var(--ease-soft),
+    fill 380ms var(--ease-soft),stroke 380ms var(--ease-soft) !important;
+}
+
+/* Hero entrance: eyebrow and app window were popping in unanimated */
+@keyframes hero-rise-soft{
+  from{opacity:0;transform:translateY(14px)}
+  to{opacity:1;transform:translateY(0)}
+}
+@keyframes mock-in{
+  from{opacity:0;transform:translateY(22px) scale(.985)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+.hero-eyebrow,.hero h1,.hero .lede,.hero .download-box{
+  animation:hero-rise-soft var(--dur-slow) var(--ease-out) both;
+}
+.hero-eyebrow{animation-delay:20ms}
+.hero h1{animation-delay:90ms}
+.hero .lede{animation-delay:170ms}
+.hero .download-box{animation-delay:250ms}
+.hero .app-mock{animation:mock-in 720ms var(--ease-out) 340ms both}
+.hero .hero-notes{animation:hero-rise-soft var(--dur-slow) var(--ease-out) 480ms both}
+
+/* Download button + selector micro-interactions */
+.button{
+  transition:transform var(--dur-fast) var(--ease-soft),background-color var(--dur-fast) var(--ease-soft),
+    color var(--dur-fast) var(--ease-soft),border-color var(--dur-fast) var(--ease-soft),box-shadow var(--dur-med) var(--ease-soft);
+}
+.button:hover{transform:translateY(-1px)}
+.button:active{transform:translateY(0) scale(.98)}
+.platform-tab{
+  transition:color var(--dur-fast) var(--ease-soft),transform var(--dur-fast) var(--ease-soft);
+}
+.platform-tab:hover{transform:translateY(-1px)}
+.platform-tab:active{transform:scale(.96)}
+.platform-panel{animation:panel-in var(--dur-med) var(--ease-out) both}
+@keyframes panel-in{
+  from{opacity:0;transform:translateY(6px)}
+  to{opacity:1;transform:translateY(0)}
+}
+.hero-notes .panel-note{animation:panel-in var(--dur-med) var(--ease-out) both}
+
+/* App-window mock: quiet live feel */
+.app-mock-time{font-variant-numeric:tabular-nums}
+.mock-live{
+  width:7px;height:7px;border-radius:50%;background:#7d9b57;flex:none;
+  animation:live-pulse 2.6s var(--ease-soft) infinite;
+}
+@keyframes live-pulse{
+  0%,100%{opacity:1;transform:scale(1)}
+  50%{opacity:.45;transform:scale(.82)}
+}
+.mock-avatars i{transition:transform var(--dur-med) var(--ease-out)}
+.app-mock:hover .mock-avatars i:nth-child(1){transform:translateY(-2px)}
+.app-mock:hover .mock-avatars i:nth-child(2){transform:translateY(-3px);transition-delay:40ms}
+.app-mock:hover .mock-avatars i:nth-child(3){transform:translateY(-2px);transition-delay:80ms}
+
+/* Scroll reveals: stagger delay must not leak into hover after reveal */
+.has-reveal .section-heading,.has-reveal .feature-row,.has-reveal .card-grid article,
+.has-reveal .shot-wide,.has-reveal .privacy-grid,.has-reveal .final{
+  transform:translateY(18px);
+  transition:opacity 600ms var(--ease-out),transform 600ms var(--ease-out),
+    box-shadow var(--dur-med) var(--ease-soft),border-color var(--dur-med) var(--ease-soft);
+}
+.has-reveal .card-grid article:not(.is-visible):nth-child(2){transition-delay:70ms}
+.has-reveal .card-grid article:not(.is-visible):nth-child(3){transition-delay:140ms}
+.has-reveal .card-grid article:not(.is-visible):nth-child(4){transition-delay:210ms}
+.has-reveal .is-visible{opacity:1;transform:translateY(0)}
+.shot-frame{transition:transform 420ms var(--ease-out),box-shadow 420ms var(--ease-soft),border-color var(--dur-med) var(--ease-soft)}
+.final img{transition:transform 420ms var(--ease-out)}
+.final img:hover{transform:translateY(-3px) scale(1.02)}
+
+@media (prefers-reduced-motion: reduce){
+  .site-header,.hero-eyebrow,.hero h1,.hero .lede,.hero .download-box,
+  .hero .app-mock,.hero .hero-notes,.platform-panel,.hero-notes .panel-note,.mock-live{
+    animation:none !important;
+  }
+  html.theme-animating *,html.theme-animating *::before,html.theme-animating *::after{
+    transition:none !important;
+  }
+  .theme-toggle button[aria-pressed="true"] svg{transform:none}
+}
+
+/* Glow cross-fades via opacity (gradients themselves can't transition) */
+.hero{position:relative;background-image:none}
+.hero::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(720px 420px at 50% 0%,rgba(90,74,180,.28),transparent 70%);
+  opacity:0;transition:opacity 380ms var(--ease-soft);
+}
+:root[data-theme="dark"] .hero::before{opacity:1}
+.hero>*{position:relative;z-index:1}
+body{background-image:none}

@@ -146,8 +146,16 @@
   /* Porcelain light / Midnight dark toggle; choice remembered. */
   function initThemeToggle() {
     var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-theme-choice]"));
+    var firstApply = true;
     function apply(theme, save) {
-      document.documentElement.setAttribute("data-theme", theme);
+      var root = document.documentElement;
+      var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!firstApply && !reduced && root.getAttribute("data-theme") !== theme) {
+        root.classList.add("theme-animating");
+        window.setTimeout(function () { root.classList.remove("theme-animating"); }, 420);
+      }
+      firstApply = false;
+      root.setAttribute("data-theme", theme);
       buttons.forEach(function (button) {
         button.setAttribute("aria-pressed", button.getAttribute("data-theme-choice") === theme ? "true" : "false");
       });
@@ -189,7 +197,33 @@
     new MutationObserver(syncNotes).observe(document.querySelector(".download-box"), { attributes: true, subtree: true, attributeFilter: ["hidden"] });
   })();
 
+  /* App-window mock: timer quietly counts down; pauses off-screen,
+     when the tab is hidden, and under reduced motion. */
+  function initMockTimer() {
+    var el = document.querySelector(".app-mock-time");
+    if (!el) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    var seconds = 25 * 60;
+    var visible = true;
+    function render() {
+      var m = Math.floor(seconds / 60);
+      var s = seconds % 60;
+      el.textContent = (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    }
+    if (typeof IntersectionObserver !== "undefined") {
+      new IntersectionObserver(function (entries) {
+        visible = entries[0].isIntersecting;
+      }, { threshold: 0.15 }).observe(el);
+    }
+    window.setInterval(function () {
+      if (!visible || document.hidden) return;
+      seconds = seconds > 0 ? seconds - 1 : 25 * 60;
+      render();
+    }, 1000);
+  }
+
   initThemeToggle();
+  initMockTimer();
   detectPlatform();
   refreshLatestRelease();
   initHeaderScroll();
