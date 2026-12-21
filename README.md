@@ -67,7 +67,7 @@ or connects the desktop app to it from **Server settings**. See
 ## What is inside
 
 <p align="center">
-  <img src="docs/images/focus.png" alt="Wthme focus page in dark theme: Pomodoro timer, Special Focus Mode, today's stats, and study rooms" width="100%" />
+  <img src="docs/images/focus.png?v=1.3.3" alt="Wthme focus page in dark theme: Pomodoro timer, Special Focus Mode, today's stats, and study rooms" width="100%" />
 </p>
 
 ### Focus timer, stopwatch and tasks
@@ -95,7 +95,7 @@ or connects the desktop app to it from **Server settings**. See
 ### Study rooms
 
 <p align="center">
-  <img src="docs/images/room.png" alt="Wthme study room in dark theme: live voice call stage, shared room timer, and room controls" width="100%" />
+  <img src="docs/images/room.png?v=1.3.3" alt="Wthme study room in dark theme: live voice call stage, shared room timer, and room controls" width="100%" />
 </p>
 
 - Public rooms anyone can join, and private rooms that need an invite link.
@@ -109,7 +109,7 @@ or connects the desktop app to it from **Server settings**. See
   and ownership transfer.
 
 <p align="center">
-  <img src="docs/images/friends.png" alt="Wthme Friends page in dark theme: unique @username handle, Add Friend form, and Friend List" width="100%" />
+  <img src="docs/images/friends.png?v=1.3.3" alt="Wthme Friends page in dark theme: unique @username handle, Add Friend form, and Friend List" width="100%" />
 </p>
 
 ### Friends, chat, voice calls and screen sharing
@@ -122,7 +122,7 @@ or connects the desktop app to it from **Server settings**. See
 ### Learning log
 
 <p align="center">
-  <img src="docs/images/learning.png" alt="Wthme learning log in dark theme: weekly totals, log form, public stats link, and CV summary" width="100%" />
+  <img src="docs/images/learning.png?v=1.3.3" alt="Wthme learning log in dark theme: weekly totals, log form, public stats link, and CV summary" width="100%" />
 </p>
 
 - Log time against tools, websites, courses, books, games and topics, with a
@@ -160,7 +160,7 @@ entries, even if a helper is still running.
 ### Appearance
 
 <p align="center">
-  <img src="docs/images/settings.png" alt="Wthme profile and settings dialog in dark theme" width="100%" />
+  <img src="docs/images/settings.png?v=1.3.3" alt="Wthme Background & Lightroom Studio in Smoked Dusk Glass" width="100%" />
 </p>
 
 - Light and dark mode, saved in the browser.
@@ -170,7 +170,7 @@ entries, even if a helper is still running.
   stored on your device only and is never uploaded.
 
 <p align="center">
-  <img src="docs/images/glass.png" alt="Glass mode: the focus page as translucent dark glass panels over a custom dusk background picture" width="100%" />
+  <img src="docs/images/glass.png?v=1.3.3" alt="Glass mode: the focus page as translucent dark glass panels over a custom dusk background picture" width="100%" />
 </p>
 
 ### Accounts and privacy
