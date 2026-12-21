@@ -304,3 +304,86 @@ html[data-theme='dark'] .page-learning .quick-min-btn {
     grid-template-columns: 1fr;
   }
 }
+
+/* Genjutsu Cast: physical hover & tactile press across App controls */
+.nav-link,
+.user-chip-btn,
+.icon-btn,
+.mode-tabs button,
+.btn,
+.stat-tile,
+.room-card,
+.friend-row,
+.task-item,
+.learn-entry,
+.chat-person,
+.board-row,
+.bg-preset-chip {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .nav-link:hover,
+  .user-chip-btn:hover,
+  .icon-btn:hover:not(:disabled),
+  .mode-tabs button:hover:not(:disabled) {
+    transform: translateY(-1.5px);
+  }
+
+  .btn:hover:not(:disabled),
+  .timer-main-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 26px rgba(229, 153, 101, 0.24);
+  }
+
+  .stat-tile:hover,
+  .room-card:hover,
+  .bg-preset-chip:hover:not(:disabled) {
+    transform: translateY(-3px);
+    border-color: rgba(229, 153, 101, 0.42);
+  }
+
+  .friend-row:hover,
+  .task-item:hover,
+  .learn-entry:hover,
+  .chat-person:hover,
+  .board-row:hover {
+    transform: translateX(3px);
+    border-color: rgba(229, 153, 101, 0.35);
+  }
+}
+
+.nav-link:active,
+.user-chip-btn:active,
+.icon-btn:active:not(:disabled),
+.mode-tabs button:active:not(:disabled),
+.btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.975);
+}
+
+.bg-preset-chip:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-link,
+  .user-chip-btn,
+  .icon-btn,
+  .mode-tabs button,
+  .btn,
+  .stat-tile,
+  .room-card,
+  .friend-row,
+  .task-item,
+  .learn-entry,
+  .chat-person,
+  .board-row,
+  .bg-preset-chip {
+    transition: none !important;
+    transform: none !important;
+  }
+}
