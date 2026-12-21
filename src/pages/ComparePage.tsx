@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { Avatar } from '../components/Avatar';
+import { DoodleSpark, DoodleSquiggle, DoodleUnderline } from '../components/Doodles';
 import { useSpecialFocus } from '../context/SpecialFocusContext';
 import { SpecialFocusBlocked } from '../components/SpecialFocusPanel';
 import { firstName, formatDuration, plural } from '../lib/format';
@@ -126,7 +127,10 @@ export function ComparePage() {
     <>
       <div className="page-head">
         <div>
-          <h1>Compare</h1>
+          <h1 className="has-scribble">
+            Compare
+            <DoodleUnderline className="title-scribble" />
+          </h1>
           <p className="page-sub">
             See how everyone is doing. The board sorts by focus time first, then by tasks done.
             Focus time is timer-logged in Wthme. Tasks done are marked by hand.
@@ -154,6 +158,8 @@ export function ComparePage() {
       )}
 
       <section className="compare-hero" aria-labelledby="compare-headline">
+        <DoodleSpark className="doodle doodle-hero-star" />
+        <DoodleSquiggle className="doodle doodle-hero-squiggle" />
         <div className="compare-hero-copy">
           <span className="hero-icon" aria-hidden="true">
             <Trophy size={24} />

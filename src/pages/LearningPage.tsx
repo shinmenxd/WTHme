@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { DoodleSpark, DoodleUnderline } from '../components/Doodles';
 import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { AppIcon } from '../components/AppIcon';
@@ -503,7 +504,10 @@ export function LearningPage() {
     <>
       <div className="page-head">
         <div>
-          <h1>Learning</h1>
+          <h1 className="has-scribble">
+            Learning
+            <DoodleUnderline className="title-scribble" />
+          </h1>
           <p className="page-sub">
             Log time on tools and websites, note what you learned, then share your stats or use them
             on your CV.
@@ -1020,6 +1024,7 @@ export function LearningPage() {
 
         <aside className="learn-side">
           <section className="card glass-card learn-share-card" aria-labelledby="learn-share-heading">
+            <DoodleSpark className="doodle doodle-share-spark" />
             <div className="learn-side-head">
               <span className="hero-icon" aria-hidden="true">
                 <Share2 size={20} />

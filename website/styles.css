@@ -813,3 +813,323 @@ select,
 label[for] {
   cursor: url('assets/cursor-pointer.svg') 4 3, pointer;
 }
+
+/* ==========================================================================
+   Doodles, smooth motion and layout polish
+   ========================================================================== */
+
+.scribble-word {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.doodle-underline {
+  position: absolute;
+  left: 0;
+  bottom: -0.18em;
+  width: 100%;
+  height: 0.24em;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.doodle-underline path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.js-draw [data-draw] path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.js-draw [data-draw].is-drawn path {
+  animation: doodle-draw 1.25s cubic-bezier(0.4, 0, 0.2, 1) 0.15s forwards;
+}
+
+@keyframes doodle-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes doodle-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(4deg);
+  }
+}
+
+@keyframes doodle-sway {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes doodle-twinkle {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes dusk-drift {
+  0% {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(3%, 2%, 0) scale(1.08);
+  }
+}
+
+.doodle {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  overflow: visible;
+  color: var(--accent);
+  opacity: 0.8;
+}
+
+.hero-copy,
+.glass-stack,
+.section-heading,
+.privacy-grid > div,
+.final {
+  position: relative;
+}
+
+/* Hero doodles */
+.doodle-hero-spark.one {
+  top: -14px;
+  left: clamp(250px, 62%, 400px);
+  width: 30px;
+  animation: doodle-float 6.6s ease-in-out infinite;
+}
+
+.doodle-hero-spark.two {
+  top: 40%;
+  right: -6px;
+  width: 16px;
+  color: #9ab0d6;
+  opacity: 0.7;
+  animation: doodle-float 8s ease-in-out -2s infinite;
+}
+
+.doodle-stack-spark {
+  top: 4%;
+  left: -6px;
+  width: 34px;
+  animation: doodle-twinkle 4.8s ease-in-out infinite;
+}
+
+.doodle-stack-swirl {
+  right: 0;
+  bottom: 6%;
+  width: 52px;
+  color: #9ab0d6;
+  opacity: 0.55;
+  animation: doodle-float 8.5s ease-in-out -1.2s infinite;
+}
+
+.doodle-section-sprout {
+  top: -14px;
+  right: -72px;
+  width: 46px;
+  opacity: 0.7;
+  animation: doodle-sway 7s ease-in-out infinite;
+}
+
+.doodle-privacy-leaf {
+  top: -8px;
+  right: 14px;
+  width: 42px;
+  opacity: 0.6;
+  animation: doodle-sway 8s ease-in-out -1s infinite;
+}
+
+.doodle-final-spark.one {
+  left: 15%;
+  top: 43%;
+  width: 26px;
+  animation: doodle-twinkle 4.6s ease-in-out infinite;
+}
+
+.doodle-final-spark.two {
+  right: 16%;
+  top: 34%;
+  width: 18px;
+  color: #9ab0d6;
+  animation: doodle-twinkle 5.6s ease-in-out -1.4s infinite;
+}
+
+/* Card mini doodles */
+.tile-doodle {
+  display: block;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 12px;
+  color: var(--accent);
+  opacity: 0.85;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-tile:hover .tile-doodle {
+  transform: rotate(-8deg) translateY(-2px) scale(1.08);
+}
+
+/* Slow moving dusk glow behind the hero */
+.dusk-glow {
+  position: absolute;
+  top: -8%;
+  left: -10%;
+  right: -10%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(560px 400px at 30% 30%, rgba(229, 153, 101, 0.22), transparent 68%),
+    radial-gradient(520px 380px at 75% 55%, rgba(114, 140, 198, 0.18), transparent 70%);
+  animation: dusk-drift 22s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.dusk-band > main {
+  position: relative;
+  z-index: 1;
+}
+
+/* Button sheen */
+.button-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.button-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 70%
+  );
+  transform: translateX(-120%);
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.button-primary:hover::after {
+  transform: translateX(120%);
+}
+
+/* Responsive balance */
+@media (max-width: 920px) {
+  .glass-stack {
+    min-height: 0;
+    padding: 14px 0 36px;
+  }
+
+  .showcase-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -4px;
+    padding: 4px 4px 8px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .showcase-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .showcase-tab {
+    flex: none;
+  }
+
+  .doodle-hero-spark.two,
+  .doodle-stack-swirl,
+  .doodle-section-sprout,
+  .doodle-final-spark {
+    display: none;
+  }
+
+  .doodle-privacy-leaf {
+    top: -12px;
+    right: 4px;
+    width: 34px;
+  }
+}
+
+@media (max-width: 640px) {
+  .hero {
+    padding-top: 26px;
+    gap: 26px;
+  }
+
+  .section {
+    padding: 56px 0;
+  }
+
+  .section-heading {
+    margin-bottom: 22px;
+  }
+
+  .showcase-stage {
+    padding: 18px 14px;
+    border-radius: 20px;
+  }
+
+  .showcase-panel {
+    gap: 20px;
+  }
+
+  .dusk-band {
+    padding-bottom: 52px;
+  }
+
+  .final {
+    padding: 56px 0;
+  }
+
+  .doodle-hero-spark.one {
+    left: auto;
+    right: 10px;
+    top: 4px;
+    width: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dusk-glow,
+  .doodle,
+  .tile-doodle {
+    animation: none !important;
+  }
+
+  .button-primary::after {
+    display: none;
+  }
+
+  .js-draw [data-draw] path {
+    stroke-dashoffset: 0 !important;
+    animation: none !important;
+  }
+}
