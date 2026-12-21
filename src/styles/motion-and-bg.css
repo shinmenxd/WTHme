@@ -891,3 +891,31 @@ html[data-theme='dark'] .user-chip {
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
+
+/* Custom rounded cursor across the app */
+html,
+body {
+  cursor: url('/cursor-default.png') 4 4, auto;
+}
+
+a,
+button,
+[role="button"],
+[role="tab"],
+summary,
+select,
+label[for],
+.btn,
+.icon-btn,
+.nav-link {
+  cursor: url('/cursor-pointer.png') 4 4, pointer;
+}
+
+input,
+textarea {
+  cursor: text;
+}
+
+:disabled {
+  cursor: not-allowed;
+}

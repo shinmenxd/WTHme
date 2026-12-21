@@ -741,3 +741,19 @@ button:disabled {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Custom rounded cursor */
+html,
+body {
+  cursor: url('assets/cursor-default.png') 4 4, auto;
+}
+
+a,
+button,
+[role="button"],
+[role="tab"],
+summary,
+select,
+label[for] {
+  cursor: url('assets/cursor-pointer.png') 4 4, pointer;
+}
