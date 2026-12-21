@@ -315,5 +315,5 @@ MIT — see [`LICENSE`](LICENSE).
 
 ---
 
-Built by [Alok Choudhary](https://github.com/shinmenxd), a student at
-IISER Bhopal.
+Published by **[Alok Choudhary](https://github.com/shinmenxd)** (IISER Bhopal).  
+Connect: [LinkedIn](https://www.linkedin.com/in/alok-choudhary-6a4296387/) · [alok25@iiserb.ac.in](mailto:alok25@iiserb.ac.in) · [GitHub](https://github.com/shinmenxd)
