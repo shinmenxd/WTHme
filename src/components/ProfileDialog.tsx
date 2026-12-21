@@ -74,7 +74,13 @@ function SettingSwitch({
 
 function AppearanceSettings() {
   const { notify } = useStudy();
+  const [section, setSection] = useState<'profile' | 'appearance' | 'privacy' | 'account'>('profile');
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const jumpTo = (id: 'profile' | 'appearance' | 'privacy' | 'account') => {
+    setSection(id);
+    document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const [background, setBackground] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -303,10 +309,10 @@ function AccountSettings() {
         Appearance, privacy, sounds and your account — all in one place.
       </p>
 
-      <h4 className="settings-section-title">Appearance</h4>
+      <h4 id="settings-appearance" className="settings-section-title">Appearance</h4>
       <AppearanceSettings />
 
-      <h4 className="settings-section-title">Privacy</h4>
+      <h4 id="settings-privacy" className="settings-section-title">Privacy</h4>
       <PrivacySettings />
 
       <h4 className="settings-section-title">Account</h4>
@@ -411,7 +417,13 @@ function AccountSettings() {
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
   const { user, updateProfile } = useAuth();
   const { notify } = useStudy();
+  const [section, setSection] = useState<'profile' | 'appearance' | 'privacy' | 'account'>('profile');
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const jumpTo = (id: 'profile' | 'appearance' | 'privacy' | 'account') => {
+    setSection(id);
+    document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
   const [avatar, setAvatar] = useState<string | null>(user?.avatar ?? null);
@@ -508,7 +520,14 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           Appearance, privacy and account settings are below.
         </p>
 
-        <div className="profile-photo-row">
+        <div className="settings-jump-tabs" role="navigation" aria-label="Settings sections">
+          <button type="button" className={section === 'profile' ? 'is-active' : ''} onClick={() => jumpTo('profile')}>Profile</button>
+          <button type="button" className={section === 'appearance' ? 'is-active' : ''} onClick={() => jumpTo('appearance')}>Appearance</button>
+          <button type="button" className={section === 'privacy' ? 'is-active' : ''} onClick={() => jumpTo('privacy')}>Privacy</button>
+          <button type="button" className={section === 'account' ? 'is-active' : ''} onClick={() => jumpTo('account')}>Account</button>
+        </div>
+
+        <div id="settings-profile" className="profile-photo-row">
           <Avatar
             userId={user.id}
             name={displayName.trim() || user.displayName}
@@ -621,7 +640,36 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </form>
-        <AccountSettings />
+        <div id="settings-account">
+          <AccountSettings />
+        </div>
+
+        <div className="settings-connect-strip">
+          <div className="settings-connect-author">
+            Published by <strong>Alok Choudhary</strong>
+          </div>
+          <div className="settings-connect-pills">
+            <a
+              className="connect-pill is-accent"
+              href="https://www.linkedin.com/in/alok-choudhary-6a4296387/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              LinkedIn
+            </a>
+            <a className="connect-pill" href="mailto:alok25@iiserb.ac.in">
+              alok25@iiserb.ac.in
+            </a>
+            <a
+              className="connect-pill"
+              href="https://github.com/shinmenxd/WTHme"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub
+            </a>
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -686,8 +686,28 @@ button:disabled {
 .footer-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 24px;
+  align-items: center;
+  gap: 12px 18px;
   margin-left: auto;
+}
+
+.footer-pill {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+}
+
+.footer-pill:hover {
+  transform: translateY(-2px);
+  border-color: rgba(229, 153, 101, 0.45);
+}
+
+.footer-pill.is-accent {
+  border-color: rgba(229, 153, 101, 0.45);
+  background: rgba(229, 153, 101, 0.14);
+  color: #ffd8bd;
 }
 
 .footer-links a {

@@ -369,6 +369,88 @@ html[data-theme='dark'] .page-learning .quick-min-btn {
   transform: scale(0.96);
 }
 
+/* Settings quick-jump tabs + Creator Connect Strip */
+.settings-jump-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin: 14px 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-jump-tabs button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, color 160ms ease;
+}
+
+.settings-jump-tabs button.is-active {
+  background: rgba(229, 153, 101, 0.22);
+  border: 1px solid rgba(229, 153, 101, 0.48);
+  color: #ffd8bd;
+}
+
+.settings-connect-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-connect-author {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.settings-connect-author strong {
+  color: var(--ink);
+}
+
+.settings-connect-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.connect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+}
+
+.connect-pill:hover {
+  transform: translateY(-1.5px);
+  border-color: rgba(229, 153, 101, 0.45);
+}
+
+.connect-pill.is-accent {
+  border-color: rgba(229, 153, 101, 0.48);
+  background: rgba(229, 153, 101, 0.16);
+  color: #ffd8bd;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nav-link,
   .user-chip-btn,
