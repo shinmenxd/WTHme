@@ -142,6 +142,30 @@
     });
   }
 
+
+  /* Porcelain light / Midnight dark toggle; choice remembered. */
+  function initThemeToggle() {
+    var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-theme-choice]"));
+    function apply(theme, save) {
+      document.documentElement.setAttribute("data-theme", theme);
+      buttons.forEach(function (button) {
+        button.setAttribute("aria-pressed", button.getAttribute("data-theme-choice") === theme ? "true" : "false");
+      });
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", theme === "dark" ? "#0c0c0e" : "#fbfbfa");
+      if (save) {
+        try { localStorage.setItem("wthme-theme", theme); } catch (e) {}
+      }
+    }
+    apply(document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light", false);
+    buttons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        apply(button.getAttribute("data-theme-choice"), true);
+      });
+    });
+  }
+
+  initThemeToggle();
   detectPlatform();
   refreshLatestRelease();
   initHeaderScroll();
