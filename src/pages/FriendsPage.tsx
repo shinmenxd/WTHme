@@ -15,7 +15,6 @@ import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
-import { DoodleUnderline } from '../components/Doodles';
 import type { FriendsList } from '../types';
 
 const EMPTY_FRIENDS: FriendsList = { friends: [], incoming: [], outgoing: [] };
@@ -130,13 +129,10 @@ export function FriendsPage() {
   const pendingCount = data.incoming.length + data.outgoing.length;
 
   return (
-    <div className="friends-page">
+    <div className="page page-enter">
       <div className="page-head">
         <div>
-          <h1 className="has-scribble">
-            Friends
-            <DoodleUnderline className="title-scribble" />
-          </h1>
+          <h1>Friends</h1>
           <p className="page-sub">
             Add study partners using their unique <code>@username</code>, just like Discord.
           </p>

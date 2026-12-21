@@ -161,36 +161,6 @@
   }
 
 
-  /* Hand-drawn underline doodles draw themselves when they scroll in. */
-  function initDoodleDraw() {
-    var items = Array.prototype.slice.call(document.querySelectorAll("[data-draw]"));
-    if (!items.length) return;
-    var reduced =
-      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    if (reduced || typeof IntersectionObserver === "undefined") {
-      items.forEach(function (item) {
-        item.classList.add("is-drawn");
-      });
-      return;
-    }
-
-    document.documentElement.classList.add("js-draw");
-    var observer = new IntersectionObserver(
-      function (entries) {
-        entries.forEach(function (entry) {
-          if (!entry.isIntersecting) return;
-          entry.target.classList.add("is-drawn");
-          observer.unobserve(entry.target);
-        });
-      },
-      { threshold: 0.4 }
-    );
-    items.forEach(function (item) {
-      observer.observe(item);
-    });
-  }
-
   /* Porcelain light / Midnight dark toggle; choice remembered. */
   function initThemeToggle() {
     var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-theme-choice]"));
@@ -312,5 +282,4 @@
   initHeaderScroll();
   initShowcaseTabs();
   initScrollReveal();
-  initDoodleDraw();
 })();

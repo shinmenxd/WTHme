@@ -25,7 +25,6 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { DoodleSpark, DoodleSwirl } from '../components/Doodles';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { MODE_LABELS, useStudy } from '../context/PomodoroContext';
@@ -645,7 +644,7 @@ export function FocusPage() {
       <div className="page-head">
         <div>
           <h1>
-            {timeOfDayGreeting()}, {firstName(user.displayName)}.<DoodleSpark className="title-spark" />
+            {timeOfDayGreeting()}, {firstName(user.displayName)}.
           </h1>
           <p className="page-sub">
             Pick one task. Start a {focusMinutes}-minute round. Let the timer hold the rest.
@@ -662,8 +661,6 @@ export function FocusPage() {
       <div className={`focus-grid${specialFocus.active && specialFocus.prefs.minimalTimer ? ' is-minimal' : ''}`}>
         <div className="focus-col">
           <section className={`timer-card mode-${mode}`} aria-label="Pomodoro timer">
-            <DoodleSpark className="doodle doodle-timer-spark" />
-            <DoodleSwirl className="doodle doodle-timer-swirl" />
             <div className="timer-top">
               <div className="mode-tabs" aria-label="Timer mode">
                 {MODES.map((item) => (

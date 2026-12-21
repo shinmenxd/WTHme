@@ -6,7 +6,6 @@ import { api, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { Avatar } from '../components/Avatar';
-import { DoodleUnderline } from '../components/Doodles';
 import { ScreenQualitySelect, ScreenShareViews } from '../components/ScreenShare';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { useSpecialFocus } from '../context/SpecialFocusContext';
@@ -172,10 +171,7 @@ export function ChatPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="has-scribble">
-            Private chat
-            <DoodleUnderline className="title-scribble" />
-          </h1>
+          <h1>Private chat</h1>
           <p className="page-sub">Message or call one friend. Group conversation now lives inside each study room.</p>
         </div>
         <Link className="btn btn-soft" to="/rooms"><Users size={17} /> Open rooms</Link>

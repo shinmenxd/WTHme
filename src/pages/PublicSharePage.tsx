@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { Avatar } from '../components/Avatar';
-import { DoodleSpark, DoodleSwirl } from '../components/Doodles';
 import { Brand } from '../components/Logo';
 import { AppIcon } from '../components/AppIcon';
 import {
@@ -135,8 +134,6 @@ export function PublicSharePage() {
 
       <main className="share-main">
         <section className="card glass-card share-hero">
-          <DoodleSpark className="doodle doodle-share-hero-star" />
-          <DoodleSwirl className="doodle doodle-share-hero-swirl" />
           <div className="share-identity">
             <Avatar
               userId={toneFor(profile.username)}

@@ -13,7 +13,6 @@ import {
 import { ApiError, api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Brand } from '../components/Logo';
-import { DoodleDots, DoodleSpark, DoodleSwirl, DoodleUnderline } from '../components/Doodles';
 
 type AuthMode = 'login' | 'register' | 'forgot';
 type OAuthProvider = 'google' | 'github' | 'discord';
@@ -172,10 +171,6 @@ export function AuthPage() {
   return (
     <div className="auth-page">
       <section className="auth-art">
-        <DoodleSpark className="doodle doodle-auth-spark-1" />
-        <DoodleSpark className="doodle doodle-auth-spark-2" />
-        <DoodleSwirl className="doodle doodle-auth-swirl" />
-        <DoodleDots className="doodle doodle-auth-dots" />
         <div className="ambient ambient-one" aria-hidden="true" />
         <div className="ambient ambient-three" aria-hidden="true" />
 
@@ -184,13 +179,7 @@ export function AuthPage() {
         </div>
 
         <div className="auth-hero">
-          <h1>
-            Focus is better with{' '}
-            <span className="scribble-word">
-              good company.
-              <DoodleUnderline className="title-scribble" />
-            </span>
-          </h1>
+          <h1>Focus is better with good company.</h1>
           <p className="lede">
             Run a 25-minute round, log the work, and see how your friends are doing. Open a room
             and talk when you need each other.
@@ -237,7 +226,6 @@ export function AuthPage() {
         </div>
 
         <div className="auth-preview" aria-hidden="true">
-          <DoodleSwirl className="doodle doodle-preview-swirl" />
           <div className="auth-ring">
             <div className="auth-ring-inner">
               <span className="auth-ring-label">Focus round 1 of 4</span>

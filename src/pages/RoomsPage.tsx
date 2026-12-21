@@ -3,7 +3,6 @@ import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, LoaderCircle, Lock, Mic, Plus, Users, WifiOff } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { DoodleSprout, DoodleUnderline } from '../components/Doodles';
 import { useSocket } from '../context/SocketContext';
 import { useStudy } from '../context/PomodoroContext';
 import { Avatar } from '../components/Avatar';
@@ -65,10 +64,7 @@ export function RoomsPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="has-scribble">
-            Study rooms
-            <DoodleUnderline className="title-scribble" />
-          </h1>
+          <h1>Study rooms</h1>
           <p className="page-sub">
             Pick a room to study with your friends. Start a call when you want to talk.
           </p>
@@ -132,7 +128,6 @@ export function RoomsPage() {
 
         {sortedRooms.length === 0 ? (
           <div className="card empty-board">
-            <DoodleSprout className="doodle doodle-empty-board" />
             <span className="empty-icon" aria-hidden="true">
               <Users size={24} />
             </span>
