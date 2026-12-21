@@ -677,7 +677,6 @@ export function FocusPage() {
                 ))}
               </div>
               <div className="timer-top-side">
-                <span className="timer-chime-note">Chime on finish</span>
                 <button
                   type="button"
                   className={`timer-edit-btn${editingTimer ? ' is-open' : ''}`}

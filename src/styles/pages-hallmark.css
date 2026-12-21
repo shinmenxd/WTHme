@@ -1,0 +1,293 @@
+/* ==========================================================================
+   Smoked Dusk Glass UI — Unified All-Translucent Treatment Across All Pages
+   ========================================================================== */
+
+/* Shared Smoked Dusk Glass surfaces */
+html[data-theme='dark'] .card,
+html[data-theme='dark'] .timer-card,
+html[data-theme='dark'] .special-focus-card,
+html[data-theme='dark'] .room-card,
+html[data-theme='dark'] .chat-sidebar,
+html[data-theme='dark'] .chat-main,
+html[data-theme='dark'] .board-card,
+html[data-theme='dark'] .auth-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 18px 44px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+}
+
+html[data-theme='dark'] .user-chip,
+html[data-theme='dark'] .date-pill,
+html[data-theme='dark'] .icon-btn,
+html[data-theme='dark'] .stat-tile,
+html[data-theme='dark'] .friend-row,
+html[data-theme='dark'] .task-item,
+html[data-theme='dark'] .learn-entry,
+html[data-theme='dark'] .member-tile,
+html[data-theme='dark'] .btn-soft,
+html[data-theme='dark'] .text-input {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.065);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+html[data-theme='dark'] .profile-dialog {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(14, 17, 23, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 28px 64px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(30px) saturate(155%);
+  -webkit-backdrop-filter: blur(30px) saturate(155%);
+}
+
+/* Clean Focus / Short break / Long break segmented bar */
+.timer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.mode-tabs {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.mode-tabs button {
+  height: 34px;
+  padding: 0 15px;
+  text-align: center;
+}
+
+html[data-theme='dark'] .mode-tabs button {
+  color: rgba(245, 242, 235, 0.7);
+}
+
+html[data-theme='dark'] .mode-tabs button[aria-pressed='true'] {
+  background: rgba(229, 153, 101, 0.24);
+  border: 1px solid rgba(229, 153, 101, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 214, 0.35);
+  color: #ffd8bd;
+  font-weight: 600;
+}
+
+html[data-theme='dark'] .timer-edit-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.065);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 7px 14px;
+  backdrop-filter: blur(14px);
+}
+
+@media (max-width: 580px) {
+  .timer-top {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
+/* 1. Focus Page */
+html[data-theme='dark'] .page-focus .timer-card {
+  border-color: rgba(229, 153, 101, 0.22);
+  border-radius: 24px;
+}
+
+/* 2. Rooms & Room Page */
+html[data-theme='dark'] .page-rooms .room-card:hover {
+  border-color: rgba(229, 153, 101, 0.45);
+  box-shadow: inset 3px 0 0 var(--clay), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme='dark'] .page-room .shared-timer-card {
+  font-variant-numeric: tabular-nums;
+  border-color: rgba(229, 153, 101, 0.28);
+}
+
+/* 3. Friends Page */
+html[data-theme='dark'] .page-friends .friend-handle-pill {
+  border-color: rgba(229, 153, 101, 0.38);
+  background: rgba(229, 153, 101, 0.14);
+  color: #ffd8bd;
+}
+
+html[data-theme='dark'] .page-friends .friends-tabs {
+  display: inline-flex;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(16px);
+}
+
+/* 4. Chat Page */
+html[data-theme='dark'] .page-chat .chat-layout {
+  gap: 16px;
+}
+
+html[data-theme='dark'] .page-chat .chat-person.is-active {
+  border-color: rgba(229, 153, 101, 0.45);
+  background: rgba(229, 153, 101, 0.14);
+}
+
+/* 5. Compare Page */
+html[data-theme='dark'] .page-compare .board-row {
+  border-radius: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme='dark'] .page-compare .board-row.is-me {
+  background: rgba(229, 153, 101, 0.14);
+  border-left: 3px solid var(--clay);
+}
+
+/* 6. Learning Page */
+html[data-theme='dark'] .page-learning .preset-chip,
+html[data-theme='dark'] .page-learning .quick-min-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.065);
+  border-radius: 10px;
+}
+
+/* Background & Lightroom Studio Dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(6, 8, 12, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.bg-studio-dialog {
+  width: min(580px, 94vw);
+  max-width: 94vw;
+  padding: 24px 26px;
+}
+
+.bg-studio-dialog .profile-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bg-studio-sub {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.bg-studio-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 16px;
+}
+
+.bg-preset-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bg-preset-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bg-preset-chip.is-active {
+  border-color: var(--clay);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--clay);
+}
+
+.bg-preset-swatch {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.bg-upload-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bg-sliders-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 18px;
+}
+
+.bg-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+
+.bg-slider-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.bg-slider-val {
+  color: var(--clay);
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--clay);
+  cursor: pointer;
+}
+
+.bg-studio-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 520px) {
+  .bg-preset-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .bg-sliders-grid {
+    grid-template-columns: 1fr;
+  }
+}

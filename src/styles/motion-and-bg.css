@@ -575,19 +575,39 @@ html.has-custom-bg {
 }
 
 html[data-theme='dark'].has-custom-bg {
-  --glass-surface: rgba(19, 33, 28, 0.52);
-  --glass-surface-strong: rgba(19, 33, 28, 0.74);
-  --glass-soft: rgba(19, 33, 28, 0.36);
-  --glass-border: rgba(255, 255, 255, 0.16);
-  --glass-scrim: rgba(11, 21, 18, 0.5);
+  --glass-surface: rgba(255, 255, 255, 0.048);
+  --glass-surface-strong: rgba(16, 19, 26, 0.72);
+  --glass-soft: rgba(255, 255, 255, 0.068);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-scrim: rgba(9, 11, 15, var(--bg-dim, 0.42));
   --glass-shadow:
-    0 30px 60px -42px rgba(0, 0, 0, 0.85),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    0 24px 54px -24px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
-/* the picture itself: a fixed layer behind everything, with a theme scrim
-   over it so text stays readable on any photo */
+/* the picture itself: a fixed layer behind everything, with Lightroom CSS
+   filters (blur, brightness, contrast, saturation, warmth) + dim scrim */
 body::after {
+  content: '';
+  position: fixed;
+  inset: -24px;
+  z-index: -2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  background-image: var(--user-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter:
+    blur(var(--bg-blur, 14px))
+    brightness(var(--bg-brightness, 88%))
+    contrast(var(--bg-contrast, 106%))
+    saturate(var(--bg-saturate, 112%))
+    sepia(var(--bg-warmth, 0%));
+}
+
+body::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -595,15 +615,11 @@ body::after {
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.45s ease;
-  background-image:
-    linear-gradient(var(--glass-scrim, transparent), var(--glass-scrim, transparent)),
-    var(--user-bg-image, none);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
+  background: var(--glass-scrim, rgba(9, 11, 15, 0.42));
 }
 
-html.has-custom-bg body::after {
+html.has-custom-bg body::after,
+html.has-custom-bg body::before {
   opacity: 1;
 }
 
@@ -653,7 +669,7 @@ html.has-custom-bg .timer-card {
 
 html[data-theme='dark'].has-custom-bg .timer-card {
   border-color: var(--glass-border);
-  background: rgba(19, 33, 28, 0.66);
+  background: rgba(255, 255, 255, 0.048);
 }
 
 /* header pieces */

@@ -11,7 +11,68 @@ const DB_NAME = 'wthme-appearance';
 const STORE_NAME = 'kv';
 const BG_KEY = 'background-image';
 const LS_KEY = 'wthme-background-image';
+const ADJ_LS_KEY = 'wthme-bg-adjustments';
 export const BACKGROUND_CHANGED_EVENT = 'wthme:background-changed';
+
+export interface BgAdjustments {
+  blur: number;
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  warmth: number;
+  dim: number;
+}
+
+export const DEFAULT_BG_ADJUSTMENTS: BgAdjustments = {
+  blur: 14,
+  brightness: 88,
+  contrast: 106,
+  saturate: 112,
+  warmth: 0,
+  dim: 42,
+};
+
+export interface BgPreset {
+  id: string;
+  label: string;
+  dataUrl: string | null;
+}
+
+function svgDataUrl(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.replace(/\s+/g, ' ').trim())}`;
+}
+
+export const BG_PRESETS: BgPreset[] = [
+  { id: 'smoked-dusk', label: 'Smoked Dusk', dataUrl: null },
+  {
+    id: 'amber-nebula',
+    label: 'Amber Nebula',
+    dataUrl: svgDataUrl(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="76%" cy="18%" r="58%"><stop offset="0%" stop-color="#e59965" stop-opacity="0.72"/><stop offset="55%" stop-color="#6b3d28" stop-opacity="0.32"/><stop offset="100%" stop-color="#090b0f" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="18%" cy="82%" r="56%"><stop offset="0%" stop-color="#6f87c9" stop-opacity="0.52"/><stop offset="100%" stop-color="#090b0f" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#090b0f"/><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#b)"/></svg>',
+    ),
+  },
+  {
+    id: 'twilight-aurora',
+    label: 'Twilight',
+    dataUrl: svgDataUrl(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="24%" cy="22%" r="55%"><stop offset="0%" stop-color="#7aa2f7" stop-opacity="0.68"/><stop offset="100%" stop-color="#090b12" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="82%" cy="76%" r="58%"><stop offset="0%" stop-color="#e59965" stop-opacity="0.62"/><stop offset="100%" stop-color="#090b12" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#090b12"/><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#b)"/></svg>',
+    ),
+  },
+  {
+    id: 'rose-ember',
+    label: 'Rose Ember',
+    dataUrl: svgDataUrl(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="80%" cy="20%" r="58%"><stop offset="0%" stop-color="#e88b7d" stop-opacity="0.68"/><stop offset="100%" stop-color="#0a090e" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="16%" cy="80%" r="55%"><stop offset="0%" stop-color="#e59965" stop-opacity="0.54"/><stop offset="100%" stop-color="#0a090e" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#0a090e"/><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#b)"/></svg>',
+    ),
+  },
+  {
+    id: 'copper-velvet',
+    label: 'Copper',
+    dataUrl: svgDataUrl(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="50%" cy="28%" r="62%"><stop offset="0%" stop-color="#d98254" stop-opacity="0.7"/><stop offset="100%" stop-color="#08090c" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#08090c"/><rect width="1600" height="900" fill="url(#a)"/></svg>',
+    ),
+  },
+];
 
 const MAX_INPUT_BYTES = 15 * 1024 * 1024;
 const MAX_DIMENSION = 1920;
@@ -131,8 +192,46 @@ export function applyBackground(dataUrl: string | null): void {
   window.dispatchEvent(new CustomEvent(BACKGROUND_CHANGED_EVENT, { detail: dataUrl }));
 }
 
+export function loadBgAdjustments(): BgAdjustments {
+  try {
+    const raw = window.localStorage.getItem(ADJ_LS_KEY);
+    if (!raw) return { ...DEFAULT_BG_ADJUSTMENTS };
+    const parsed = JSON.parse(raw) as Partial<BgAdjustments>;
+    return {
+      blur: typeof parsed.blur === 'number' ? parsed.blur : DEFAULT_BG_ADJUSTMENTS.blur,
+      brightness: typeof parsed.brightness === 'number' ? parsed.brightness : DEFAULT_BG_ADJUSTMENTS.brightness,
+      contrast: typeof parsed.contrast === 'number' ? parsed.contrast : DEFAULT_BG_ADJUSTMENTS.contrast,
+      saturate: typeof parsed.saturate === 'number' ? parsed.saturate : DEFAULT_BG_ADJUSTMENTS.saturate,
+      warmth: typeof parsed.warmth === 'number' ? parsed.warmth : DEFAULT_BG_ADJUSTMENTS.warmth,
+      dim: typeof parsed.dim === 'number' ? parsed.dim : DEFAULT_BG_ADJUSTMENTS.dim,
+    };
+  } catch {
+    return { ...DEFAULT_BG_ADJUSTMENTS };
+  }
+}
+
+export function applyBgAdjustments(adj: BgAdjustments): void {
+  const root = document.documentElement;
+  root.style.setProperty('--bg-blur', `${adj.blur}px`);
+  root.style.setProperty('--bg-brightness', `${adj.brightness}%`);
+  root.style.setProperty('--bg-contrast', `${adj.contrast}%`);
+  root.style.setProperty('--bg-saturate', `${adj.saturate}%`);
+  root.style.setProperty('--bg-warmth', `${adj.warmth}%`);
+  root.style.setProperty('--bg-dim', (adj.dim / 100).toFixed(2));
+}
+
+export function saveBgAdjustments(adj: BgAdjustments): void {
+  applyBgAdjustments(adj);
+  try {
+    window.localStorage.setItem(ADJ_LS_KEY, JSON.stringify(adj));
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+}
+
 /** Load the saved picture (if any) and apply it. Safe to call on start-up. */
 export async function initBackground(): Promise<void> {
+  applyBgAdjustments(loadBgAdjustments());
   const saved = await loadBackground();
   if (saved) applyBackground(saved);
 }

@@ -3,12 +3,7 @@
 (function () {
   try {
     var saved = localStorage.getItem('wthme-theme');
-    var theme =
-      saved === 'dark' || saved === 'light'
-        ? saved
-        : window.matchMedia('(prefers-color-scheme: dark)').matches
-          ? 'dark'
-          : 'light';
+    var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
     document.documentElement.setAttribute('data-theme', theme);
   } catch {
     // Storage can be blocked; the app falls back to light on mount.

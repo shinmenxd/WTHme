@@ -16,6 +16,7 @@ import {
   Pencil,
   Phone,
   PhoneOff,
+  SlidersHorizontal,
   Sun,
   Timer,
   Trophy,
@@ -34,9 +35,21 @@ import { unlockAudio } from '../lib/chime';
 import { Brand } from './Logo';
 import { Avatar } from './Avatar';
 import { ProfileDialog } from './ProfileDialog';
+import { BackgroundDialog } from './BackgroundDialog';
 import { ScreenQualitySelect } from './ScreenShare';
 
 const navClass = ({ isActive }: { isActive: boolean }) => `nav-link${isActive ? ' is-active' : ''}`;
+
+function pageScopeClass(pathname: string): string {
+  if (pathname === '/') return 'page-focus';
+  if (pathname === '/rooms') return 'page-rooms';
+  if (pathname.startsWith('/rooms/')) return 'page-room';
+  if (pathname.startsWith('/friends')) return 'page-friends';
+  if (pathname.startsWith('/chat')) return 'page-chat';
+  if (pathname.startsWith('/compare')) return 'page-compare';
+  if (pathname.startsWith('/learning')) return 'page-learning';
+  return '';
+}
 
 export function AppShell() {
   const { user, logout } = useAuth();
@@ -85,8 +98,9 @@ export function AppShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notice]);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [bgOpen, setBgOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
+    document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
   );
 
   // Special Focus Mode: blocked calls are declined quietly, no ring UI.
@@ -218,6 +232,15 @@ export function AppShell() {
           </button>
           <button
             type="button"
+            className="icon-btn"
+            onClick={() => setBgOpen(true)}
+            aria-label="Background & Lightroom Studio"
+            title="Background & Lightroom Studio"
+          >
+            <SlidersHorizontal size={18} />
+          </button>
+          <button
+            type="button"
             className="icon-btn theme-toggle"
             onClick={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -261,7 +284,7 @@ export function AppShell() {
         ) : null)}
       </div>
 
-      <main className="page">
+      <main className={`page ${pageScopeClass(location.pathname)}`}>
         <div key={location.pathname} className="page-enter">
           <Outlet />
         </div>
@@ -295,6 +318,7 @@ export function AppShell() {
       )}
 
       {profileOpen && <ProfileDialog onClose={() => setProfileOpen(false)} />}
+      <BackgroundDialog open={bgOpen} onClose={() => setBgOpen(false)} />
 
       {voiceOn && activeCall && (
         <div className="call-bar glass-panel" role="status" aria-live="polite">
