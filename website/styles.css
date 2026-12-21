@@ -100,18 +100,19 @@ a:hover {
   padding-bottom: clamp(64px, 8vw, 96px);
 }
 
-/* Top-notch bar: clean translucent glass with NO bottom border line */
+/* Top-notch bar: completely seamless at top, frosted glass appears only on scroll */
 .site-header {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: color-mix(in srgb, var(--dusk-top) 68%, transparent);
-  backdrop-filter: blur(18px) saturate(140%);
-  transition: background-color 220ms ease, box-shadow 220ms ease;
+  background: transparent;
+  transition: background-color 220ms ease, box-shadow 220ms ease, backdrop-filter 220ms ease;
 }
 
 .site-header[data-scrolled="true"] {
-  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: var(--shadow-header);
 }
 
