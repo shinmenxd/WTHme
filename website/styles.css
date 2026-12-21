@@ -958,3 +958,36 @@ body {
   .nav-download { margin-left: 0; padding: 8px 13px; }
   .card-grid article { padding-right: 0; }
 }
+
+/* Centered translucent top bar */
+:root { --topbar: rgba(251, 251, 250, 0.55); }
+:root[data-theme="dark"] { --topbar: rgba(12, 12, 14, 0.52); }
+.site-header {
+  background: var(--topbar);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-bottom: 1px solid var(--line);
+}
+.nav {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px 26px;
+  padding-block: 8px;
+}
+.nav-links { margin-left: 0; }
+.theme-toggle { margin-left: 0; }
+.nav-github {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+.nav-github:hover { color: var(--ink); background: color-mix(in srgb, var(--surface) 60%, transparent); }
+@media (max-width: 640px) {
+  .nav { gap: 10px 16px; }
+  .theme-toggle { margin-left: 0; }
+}
