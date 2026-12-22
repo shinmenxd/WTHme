@@ -64,16 +64,35 @@ already exist are skipped. Run it once, then start the server with the same
 
 ## Render
 
-`render.yaml` is a ready blueprint. Create the service from the blueprint, add
-the secret values (including `DATABASE_URL`) in the Render dashboard, then
-deploy. The attached disk only holds local files such as logs; the database
-lives in Neon when `DATABASE_URL` is set.
+`render.yaml` is a ready blueprint for the **free** plan (Singapore region,
+no disk — the database lives in Neon when `DATABASE_URL` is set, and
+`DATA_DIR` only holds pid/heartbeat files on the ephemeral filesystem).
+Free services sleep after about 15 minutes without traffic; the first
+request after that can take up to a minute while the service wakes, and
+live rooms/presence reconnect afterwards. Upgrade the plan when that
+starts to hurt.
+
+Steps:
+
+1. In Render: **New → Blueprint**, connect the GitHub repo, and let it
+   read `render.yaml`.
+2. When it asks for the `sync: false` values, fill in:
+   - `DATABASE_URL` — the Neon **pooled** connection string (host contains
+     `-pooler`). Paste it only in the Render dashboard, never in chat.
+   - `APP_URL` — `https://wthme.onrender.com` to start. If Render gives the
+     service a different name (for example `wthme-xxxx.onrender.com`),
+     update `APP_URL` to that exact address afterwards and redeploy; the
+     server refuses to start in production without it.
+   - Leave the OAuth, TURN, mail and Sentry values empty for now; add them
+     in later steps. `ADMIN_USERNAMES` comes after you create your account
+     on the live site, then redeploy.
+3. Deploy, then check the URLs below with your real service address.
 
 After the first deploy:
 
 ```bash
-curl https://your-domain.example/api/health
-curl https://your-domain.example/api/ready
+curl https://wthme.onrender.com/api/health
+curl https://wthme.onrender.com/api/ready
 ```
 
 `/api/ready` checks the database and writable storage and reports whether mail
@@ -102,6 +121,7 @@ Add these redirect addresses in the provider consoles:
 ```text
 https://your-domain.example/api/auth/google/callback
 https://your-domain.example/api/auth/github/callback
+https://your-domain.example/api/auth/discord/callback
 ```
 
 ## Backups
