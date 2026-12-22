@@ -48,6 +48,9 @@ const ALLOWED_ORIGINS = new Set(
     .filter(Boolean),
 );
 const AVATAR_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+// The app crops photos to a 256px JPEG (tens of KB). Anything far larger is
+// not a profile photo, it is bandwidth amplification waiting to happen.
+const AVATAR_MAX_LENGTH = 150_000;
 const OAUTH_STATE_COOKIE = 'nook_oauth_state';
 const APP_URL = String(process.env.APP_URL || process.env.WTHME_URL || '').replace(/\/+$/, '');
 // The dev mail outbox serves live reset/verify tokens over HTTP, so it is
@@ -208,6 +211,9 @@ const limiters = {
   verifyAttempt: createRateLimiter({ windowMs: 10 * MINUTE, max: 20 }),
   trackerToken: createRateLimiter({ windowMs: HOUR, max: 30 }),
   roomMessages: createRateLimiter({ windowMs: MINUTE, max: 120 }),
+  resetAttempt: createRateLimiter({ windowMs: 10 * MINUTE, max: 10 }),
+  friendRequest: createRateLimiter({ windowMs: HOUR, max: 30 }),
+  callDecline: createRateLimiter({ windowMs: 10 * 1000, max: 10 }),
 };
 
 function tooMany(res, key, limiter, message) {
@@ -238,17 +244,30 @@ function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-function hashPassword(password) {
+// Async scrypt: hashing runs on libuv's thread pool, never blocking the
+// event loop (sync hashing let unauthenticated reset spam stall everyone).
+// Same cost parameters as before, so existing hashes keep verifying.
+function scryptAsync(password, salt, keyLength) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keyLength, (error, derivedKey) => {
+      if (error) reject(error);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(password, salt, 64);
+  const hash = await scryptAsync(password, salt, 64);
   return `${salt.toString('hex')}:${hash.toString('hex')}`;
 }
 
-function verifyPassword(password, stored) {
+async function verifyPassword(password, stored) {
   const [saltHex, hashHex] = String(stored || '').split(':');
   if (!saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, 'hex');
-  const actual = crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), expected.length);
+  if (expected.length === 0) return false;
+  const actual = await scryptAsync(password, Buffer.from(saltHex, 'hex'), expected.length);
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
@@ -291,6 +310,17 @@ function publicUser(row) {
     isAdmin: row.role === 'admin',
     hasPassword: Boolean(row.password_hash),
   };
+}
+
+/**
+ * Realtime payloads reference uploaded avatars by URL instead of embedding
+ * the whole data-URL in every presence/lobby/typing message. The version
+ * query changes with the photo, so browsers cache it safely. Remote
+ * (OAuth) avatar URLs are already small and pass through unchanged.
+ */
+function avatarRef(userId, avatar) {
+  if (typeof avatar !== 'string' || !avatar.startsWith('data:image/')) return avatar ?? null;
+  return `/api/avatars/${userId}?v=${sha256(avatar).slice(0, 12)}`;
 }
 
 /**
@@ -351,7 +381,7 @@ function suppliedCurrentPassword(req) {
  * account takeover. Accounts with a password must prove it again; OAuth-only
  * accounts must set a password first so there is something to prove.
  */
-function requireReauth(req, res) {
+async function requireReauth(req, res) {
   if (!req.authRow.password_hash) {
     res.status(403).json({
       error: 'Set a password first, then confirm it to continue.',
@@ -359,7 +389,7 @@ function requireReauth(req, res) {
     });
     return false;
   }
-  if (!verifyPassword(suppliedCurrentPassword(req), req.authRow.password_hash)) {
+  if (!(await verifyPassword(suppliedCurrentPassword(req), req.authRow.password_hash))) {
     res.status(403).json({
       error: 'Enter your current password to continue.',
       code: 'reauth_required',
@@ -522,7 +552,7 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(409).json({ error: 'That email is already used by another account.' });
   }
 
-  const user = store.createUser({ username, displayName, passwordHash: hashPassword(password), email, timezone });
+  const user = store.createUser({ username, displayName, passwordHash: await hashPassword(password), email, timezone });
   let emailVerificationSent = false;
   if (email) {
     const { token, hash } = newEmailToken();
@@ -542,13 +572,13 @@ app.post('/api/auth/register', async (req, res) => {
   return res.status(201).json({ user: publicUser(user), emailVerificationSent });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const username = cleanText(req.body?.username, 40).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (tooMany(res, `login:${req.ip || 'unknown'}:${username}`, limiters.login, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
   const user = username ? store.getUserByUsername(username) : null;
 
-  if (!user || !verifyPassword(password, user.password_hash)) {
+  if (!user || !(await verifyPassword(password, user.password_hash))) {
     return res.status(401).json({ error: 'Username or password is not correct.' });
   }
   if (store.isSuspended(user)) {
@@ -578,7 +608,7 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 
 app.post('/api/account/email', requireAuth, async (req, res) => {
   if (tooMany(res, `email:${req.user.id}`, limiters.emailChange, 'Too many email changes. Please wait and try again.')) return;
-  if (!requireReauth(req, res)) return;
+  if (!(await requireReauth(req, res))) return;
   const email = cleanEmail(req.body?.email);
   if (!email) return res.status(400).json({ error: 'Please enter a valid email address.' });
   const existing = store.getUserByEmail(email);
@@ -671,6 +701,7 @@ app.get('/api/auth/reset-password/:token', (req, res) => {
 });
 
 app.post('/api/auth/reset-password', async (req, res) => {
+  if (tooMany(res, `reset:${req.ip || 'unknown'}`, limiters.resetAttempt, 'Too many reset tries. Please wait and try again.')) return;
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (password.length < 8 || password.length > 128) {
@@ -679,7 +710,12 @@ app.post('/api/auth/reset-password', async (req, res) => {
   if (token.length < 16) {
     return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
   }
-  const userId = store.consumePasswordReset(sha256(token), hashPassword(password));
+  // Validate the token before paying for a password hash: garbage tokens
+  // must cost a cheap lookup, not a scrypt run.
+  if (!store.findPasswordResetUser(sha256(token))) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+  }
+  const userId = store.consumePasswordReset(sha256(token), await hashPassword(password));
   if (!userId) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
   store.deleteAllUserSessions(userId);
   closeLiveClient(userId);
@@ -698,11 +734,11 @@ app.post('/api/account/password', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Password must be at least 8 characters.' });
   }
   if (req.authRow.password_hash) {
-    if (!verifyPassword(currentPassword, req.authRow.password_hash)) {
+    if (!(await verifyPassword(currentPassword, req.authRow.password_hash))) {
       return res.status(400).json({ error: 'Current password is not correct.' });
     }
   }
-  store.updatePasswordHash(req.user.id, hashPassword(newPassword));
+  store.updatePasswordHash(req.user.id, await hashPassword(newPassword));
   const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
   closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
   await notifyAccountChange(
@@ -723,17 +759,17 @@ app.get('/api/account/sessions', requireAuth, (req, res) => {
   res.json({ sessions });
 });
 
-app.delete('/api/account/sessions/others', requireAuth, (req, res) => {
-  if (!requireReauth(req, res)) return;
+app.delete('/api/account/sessions/others', requireAuth, async (req, res) => {
+  if (!(await requireReauth(req, res))) return;
   const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
   closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
   return res.json({ ok: true, revoked });
 });
 
-app.delete('/api/account/sessions/:id', requireAuth, (req, res) => {
+app.delete('/api/account/sessions/:id', requireAuth, async (req, res) => {
   // Signing out the current session is always allowed; revoking a different
   // session is a sensitive action and needs the current password.
-  if (req.params.id !== req.sessionId && !requireReauth(req, res)) return;
+  if (req.params.id !== req.sessionId && !(await requireReauth(req, res))) return;
   const removed = store.deleteSessionByPublicId(req.user.id, String(req.params.id));
   if (!removed) return res.status(404).json({ error: 'Session not found.' });
   closeLiveClient(req.user.id, { onlySessionId: String(req.params.id) });
@@ -741,8 +777,8 @@ app.delete('/api/account/sessions/:id', requireAuth, (req, res) => {
   return res.json({ ok: true, signedOutCurrent: req.params.id === req.sessionId });
 });
 
-app.delete('/api/account/sessions', requireAuth, (req, res) => {
-  if (!requireReauth(req, res)) return;
+app.delete('/api/account/sessions', requireAuth, async (req, res) => {
+  if (!(await requireReauth(req, res))) return;
   const revoked = store.deleteAllUserSessions(req.user.id);
   closeLiveClient(req.user.id);
   clearSessionCookie(res);
@@ -751,8 +787,8 @@ app.delete('/api/account/sessions', requireAuth, (req, res) => {
 
 /* --------------------- export and delete account --------------------- */
 
-function exportAccount(req, res) {
-  if (!requireReauth(req, res)) return;
+async function exportAccount(req, res) {
+  if (!(await requireReauth(req, res))) return;
   const data = store.exportUserData(req.user.id);
   if (!data) return res.status(404).json({ error: 'Account not found.' });
   res.setHeader('Content-Disposition', `attachment; filename="wthme-export-${req.user.username}.json"`);
@@ -763,14 +799,14 @@ function exportAccount(req, res) {
 app.get('/api/account/export', requireAuth, exportAccount);
 app.post('/api/account/export', requireAuth, exportAccount);
 
-app.delete('/api/account', requireAuth, (req, res) => {
+app.delete('/api/account', requireAuth, async (req, res) => {
   const confirmation = cleanText(req.body?.confirmation, 40).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (confirmation !== req.authRow.username.toLowerCase()) {
     return res.status(400).json({ error: 'Type your username exactly to confirm account deletion.' });
   }
   if (req.authRow.password_hash) {
-    if (!verifyPassword(password, req.authRow.password_hash)) {
+    if (!(await verifyPassword(password, req.authRow.password_hash))) {
       return res.status(400).json({ error: 'Password is not correct.' });
     }
   }
@@ -1090,6 +1126,29 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
   }
 });
 
+/* ------------------------------ avatars ------------------------------ */
+
+// Serves an uploaded avatar once, cacheable, instead of replicating its
+// data-URL through every realtime payload. Sign-in required, like the
+// presence data that references it.
+app.get('/api/avatars/:userId', requireAuth, (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isInteger(userId) || userId < 1) return res.status(404).json({ error: 'Not found.' });
+  const row = store.getUserById(userId);
+  const avatar = row?.avatar;
+  if (typeof avatar !== 'string' || !avatar.startsWith('data:image/')) {
+    return res.status(404).json({ error: 'Not found.' });
+  }
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(avatar);
+  if (!match) return res.status(404).json({ error: 'Not found.' });
+  const etag = `"${sha256(avatar).slice(0, 32)}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'private, max-age=86400, immutable');
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  res.setHeader('Content-Type', match[1]);
+  return res.send(Buffer.from(match[2], 'base64'));
+});
+
 /* ------------------------------ profile ------------------------------ */
 
 app.patch('/api/profile', requireAuth, (req, res) => {
@@ -1112,16 +1171,20 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   if (req.body?.avatar !== undefined) {
     if (req.body.avatar === null || req.body.avatar === '') {
       avatar = null;
+    } else if (req.body.avatar === current.avatar) {
+      // Unchanged photo re-sent by the profile form; keep it even if it
+      // predates the size cap below.
+      avatar = current.avatar;
     } else if (
       typeof req.body.avatar === 'string' &&
-      req.body.avatar.length <= 700_000 &&
+      req.body.avatar.length <= AVATAR_MAX_LENGTH &&
       AVATAR_PATTERN.test(req.body.avatar)
     ) {
       avatar = req.body.avatar;
     } else {
       return res
         .status(400)
-        .json({ error: 'That photo could not be used. Choose a PNG, JPG, or WebP image.' });
+        .json({ error: 'That photo is too large. Choose a smaller PNG, JPG, or WebP image.' });
     }
   }
 
@@ -1296,6 +1359,7 @@ app.get('/api/friends', requireAuth, (req, res) => {
 });
 
 app.post('/api/friends/request', requireAuth, (req, res) => {
+  if (tooMany(res, `friend-request:${req.user.id}`, limiters.friendRequest, 'Too many friend requests. Please wait and try again.')) return;
   const result = store.sendFriendRequest(req.user.id, req.body?.username);
   if (result.error) return res.status(result.status || 400).json({ error: result.error });
   notifyFriendsUpdate(req.user.id, result.targetId);
@@ -2001,8 +2065,8 @@ app.get('/api/share', requireAuth, (req, res) => {
   res.json(store.getShareInfo(req.user.id));
 });
 
-app.post('/api/share', requireAuth, (req, res) => {
-  if (!requireReauth(req, res)) return;
+app.post('/api/share', requireAuth, async (req, res) => {
+  if (!(await requireReauth(req, res))) return;
   // A tracker token is only created once the user has allowed auto-tracking.
   // The plain-text token is returned only when it is created here.
   const token = store.ensureShareToken(req.user.id);
@@ -2020,13 +2084,13 @@ app.delete('/api/share', requireAuth, (req, res) => {
   return res.json({ ok: true });
 });
 
-app.post('/api/tracker/token', requireAuth, (req, res) => {
+app.post('/api/tracker/token', requireAuth, async (req, res) => {
   if (tooMany(res, `tracker-token:${req.user.id}`, limiters.trackerToken, 'Too many token changes. Please wait and try again.')) return;
   if (req.body?.revoke === true) {
     store.revokeTrackerToken(req.user.id);
     return res.json({ trackerToken: null, trackerTokenSet: false });
   }
-  if (!requireReauth(req, res)) return;
+  if (!(await requireReauth(req, res))) return;
   if (req.user.autoTracking !== true) {
     return res.status(403).json({
       error: 'Allow auto-tracking first. You can turn it on from the Learning page or profile settings.',
@@ -2308,7 +2372,7 @@ function publicPeer(client) {
     userId: client.userId,
     username: client.username,
     displayName: client.displayName,
-    avatar: client.avatar,
+    avatar: avatarRef(client.userId, client.avatar),
   };
 }
 
@@ -2350,7 +2414,7 @@ function presenceMembers(roomId, viewerId) {
       userId,
       username: detached.username,
       displayName: detached.displayName,
-      avatar: detached.avatar,
+      avatar: avatarRef(userId, detached.avatar),
       role: membership.role ?? 'member',
       voice: false,
       speaking: false,
@@ -2395,6 +2459,7 @@ function broadcastPresence() {
       const shareAllowed = connected ? connected.shareActivity : detached?.shareActivity;
       return {
         ...user,
+        avatar: avatarRef(user.userId, user.avatar),
         online: Boolean(connected),
         away: Boolean(detached) && (shareAllowed || user.userId === client.userId),
         status: visibleStatus(
@@ -2505,6 +2570,10 @@ function removeFromRoom(client) {
 function cleanupClient(client) {
   if (client.closed) return;
   client.closed = true;
+  if (client.statusBroadcastTimer) {
+    clearTimeout(client.statusBroadcastTimer);
+    client.statusBroadcastTimer = null;
+  }
   // Keep a running watch visible to the room after the tab/app closes.
   // Skipped when a newer tab replaced this connection (it re-sends status).
   const replaced = clientsByUser.get(client.userId) !== client;
@@ -2776,6 +2845,34 @@ function handleRoomTimer(client, msg) {
 
 /* ------------------------- websocket messages ------------------------ */
 
+// Presence fan-out is the expensive part of a status change (room state +
+// directory presence to every connected client), so broadcasts are
+// coalesced to at most one per second per user. The latest status always
+// wins and is delivered when the window opens; a flood of status.update
+// messages can no longer multiply into a flood of presence payloads.
+const STATUS_BROADCAST_MIN_MS = 1000;
+
+function broadcastStatus(client) {
+  client.lastStatusBroadcastAt = Date.now();
+  if (client.roomId != null) broadcastRoomState(client.roomId);
+  broadcastPresence();
+}
+
+function scheduleStatusBroadcast(client) {
+  const now = Date.now();
+  const last = client.lastStatusBroadcastAt || 0;
+  if (now - last >= STATUS_BROADCAST_MIN_MS) {
+    broadcastStatus(client);
+    return;
+  }
+  if (client.statusBroadcastTimer) return;
+  client.statusBroadcastTimer = setTimeout(() => {
+    client.statusBroadcastTimer = null;
+    if (!client.closed) broadcastStatus(client);
+  }, STATUS_BROADCAST_MIN_MS - (now - last));
+  client.statusBroadcastTimer.unref?.();
+}
+
 function handleMessage(client, raw) {
   let msg;
   try {
@@ -2929,6 +3026,7 @@ function handleMessage(client, raw) {
     }
 
     case 'call.decline': {
+      if (!limiters.callDecline.check(`decline:${client.userId}`)) return;
       const caller = clientsByUser.get(Number(msg.fromUserId));
       if (caller && !store.isBlockedBetween(client.userId, caller.userId)) {
         send(caller.ws, {
@@ -2958,10 +3056,20 @@ function handleMessage(client, raw) {
           ? Math.min(msg.startedAt, Date.now())
           : null;
       const taskTitle = typeof msg.taskTitle === 'string' ? cleanText(msg.taskTitle, 80) || null : null;
-      client.status = { kind, endsAt, startedAt, taskTitle };
+      const nextStatus = { kind, endsAt, startedAt, taskTitle };
+      const previous = client.status;
+      client.status = nextStatus;
       detachedStatusByUser.delete(client.userId);
-      if (client.roomId != null) broadcastRoomState(client.roomId);
-      broadcastPresence();
+      if (
+        previous &&
+        previous.kind === nextStatus.kind &&
+        previous.endsAt === nextStatus.endsAt &&
+        previous.startedAt === nextStatus.startedAt &&
+        previous.taskTitle === nextStatus.taskTitle
+      ) {
+        return;
+      }
+      scheduleStatusBroadcast(client);
       return;
     }
 
@@ -2974,7 +3082,7 @@ function handleMessage(client, raw) {
         type: 'chat.typing',
         fromUserId: client.userId,
         fromName: client.displayName,
-        fromAvatar: client.avatar,
+        fromAvatar: avatarRef(client.userId, client.avatar),
         roomId: msg.roomId != null ? Number(msg.roomId) : null,
         typing,
       };
@@ -3019,7 +3127,7 @@ function handleMessage(client, raw) {
         const memberIds = new Set(store.listRoomMembers(roomId).map((member) => member.userId));
         for (const memberId of memberIds) {
           const target = clientsByUser.get(memberId);
-          if (target) send(target.ws, { type: 'chat.message', message });
+          if (target) send(target.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
         }
         return;
       }
@@ -3039,9 +3147,9 @@ function handleMessage(client, raw) {
           return sendError(client, 'You are sending messages too quickly. Please slow down.');
         }
         const message = store.createMessage(client.userId, { recipientId, body });
-        send(client.ws, { type: 'chat.message', message });
+        send(client.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
         const recipient = clientsByUser.get(recipientId);
-        if (recipient) send(recipient.ws, { type: 'chat.message', message });
+        if (recipient) send(recipient.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
         return;
       }
 
@@ -3223,7 +3331,7 @@ app.use((err, req, res, next) => {
 
 /* ------------------------------ bootstrap ---------------------------- */
 
-function bootstrapAdmin() {
+async function bootstrapAdmin() {
   const adminPassword = process.env.ADMIN_PASSWORD || '';
   const names = String(process.env.ADMIN_USERNAMES || '')
     .split(',')
@@ -3236,7 +3344,7 @@ function bootstrapAdmin() {
     // Never promote an account just because its username was listed: anyone
     // could register that name before the operator configures the server.
     // Promotion needs proof — the account password must match ADMIN_PASSWORD.
-    if (adminPassword && existing.password_hash && verifyPassword(adminPassword, existing.password_hash)) {
+    if (adminPassword && existing.password_hash && await verifyPassword(adminPassword, existing.password_hash)) {
       store.setUserRole(existing.id, 'admin');
       logger.info('admin.promoted', { username });
     } else {
@@ -3253,13 +3361,13 @@ function bootstrapAdmin() {
         const created = store.createUser({
           username: adminUsername,
           displayName: 'Administrator',
-          passwordHash: hashPassword(adminPassword),
+          passwordHash: await hashPassword(adminPassword),
         });
         store.setUserRole(created.id, 'admin');
         logger.info('admin.created', { username: adminUsername });
       } else if (existing.role === 'admin') {
         // Already the bootstrap admin; nothing to do.
-      } else if (existing.password_hash && verifyPassword(adminPassword, existing.password_hash)) {
+      } else if (existing.password_hash && await verifyPassword(adminPassword, existing.password_hash)) {
         store.setUserRole(existing.id, 'admin');
         logger.info('admin.promoted', { username: adminUsername });
       } else {
@@ -3272,7 +3380,7 @@ function bootstrapAdmin() {
   }
 }
 
-bootstrapAdmin();
+await bootstrapAdmin();
 
 const voiceResolved = resolveVoiceConfig();
 if (!voiceResolved.turnConfigured) {
