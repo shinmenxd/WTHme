@@ -4,7 +4,7 @@
 ; certificate after building.
 
 #define MyAppName "Wthme PC Tracker"
-#define MyAppVersion "1.3.2"
+#define MyAppVersion "1.3.3"
 #define MyAppPublisher "Alok Choudhary"
 
 [Setup]

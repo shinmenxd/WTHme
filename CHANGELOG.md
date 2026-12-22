@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.3 — 2026-12-22
+
+- A security and reliability release. Sensitive account actions now ask for
+  your current password in the app, sign-in and account recovery are harder
+  to abuse, and share links are stored more safely with an expiry.
+- Focus time is credited more accurately: overlapping timers no longer
+  double-count, room rounds credit only the time you were actually there,
+  and exports now include your complete data.
+- Chat history can load older messages, blocked people stay blocked in
+  voice calls too, the Study Hall shared timer works, and the app's fonts
+  now load properly in the desktop build.
+- Lighter and steadier under load: profile photos are no longer resent
+  with every message, and busy rooms put less strain on the server.
+
 ## 1.3.2 — 2026-12-20
 
 - Friends & unique `@username` handles: add study partners by handle, accept or
