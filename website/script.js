@@ -19,6 +19,7 @@
     tabs.forEach(function (tab) {
       var selected = tab.getAttribute("data-platform-tab") === platform;
       tab.setAttribute("aria-selected", selected ? "true" : "false");
+      tab.setAttribute("aria-pressed", selected ? "true" : "false");
       tab.tabIndex = selected ? 0 : -1;
       if (selected && focusTab) tab.focus();
     });
@@ -274,9 +275,41 @@
   initThemeToggle();
   initMockTimer();
   initPhysicalHover();
-  detectPlatform();
+  /* Default stays Windows, as on the live site; visitor picks macOS/Linux. */
   refreshLatestRelease();
   initHeaderScroll();
   initShowcaseTabs();
   initScrollReveal();
+})();
+
+/* Footer email icon: copy address, keep it hidden from visible text. */
+(function () {
+  var btn = document.querySelector("[data-copy-email]");
+  var toast = document.querySelector(".copy-toast");
+  if (!btn || !toast) return;
+  var timer = null;
+  function show() {
+    toast.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(function () { toast.hidden = true; }, 2200);
+  }
+  btn.addEventListener("click", function () {
+    var email = "alok25@iiserb.ac.in";
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = email;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      ta.remove();
+      show();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(email).then(show, fallback);
+    } else {
+      fallback();
+    }
+  });
 })();

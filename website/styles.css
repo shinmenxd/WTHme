@@ -859,3 +859,29 @@ select,
 label[for] {
   cursor: url('assets/cursor-pointer.svg') 4 3, pointer;
 }
+
+/* Footer contact icons, copy toast, and pill-round OS selector */
+.site-footer { scroll-margin-top: 76px; }
+.footer-icon {
+  width: 40px; height: 40px; border-radius: 999px;
+  display: inline-grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--line);
+  color: var(--ink-soft); cursor: pointer; padding: 0;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, color 180ms ease;
+}
+.footer-icon svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+.footer-icon:hover { transform: translateY(-2px); color: var(--ink); border-color: rgba(229, 153, 101, 0.45); }
+.footer-icon:focus-visible, .platform-tab:focus-visible, .button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+.copy-toast {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+  z-index: 60; padding: 10px 18px; border-radius: 999px;
+  font-size: 0.9rem; font-weight: 600; color: var(--ink);
+  background: rgba(16, 18, 25, 0.92); border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-small); white-space: nowrap;
+}
+.copy-toast[hidden] { display: none; }
+.platform-tab, .button, .nav-download, .nav-links a { white-space: nowrap; }
+.platform-tabs { border-radius: 999px; }
+.platform-tab { border-radius: 999px; }
