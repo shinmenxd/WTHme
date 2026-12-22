@@ -62,7 +62,7 @@ test('auth: register, login, logout and session checks', async () => {
 });
 
 test('tracker token is shown once and stored only as a hash', async () => {
-  const share = await alice.post('/api/share');
+  const share = await alice.post('/api/share', { currentPassword: 'testpass123' });
   assert.equal(share.status, 200);
   assert.equal(share.data.trackerTokenSet, true);
   const token = share.data.trackerToken;
@@ -100,7 +100,7 @@ test('tracker token is shown once and stored only as a hash', async () => {
 });
 
 test('tracker ingest: validation, classification and idempotency', async () => {
-  const share = await alice.post('/api/tracker/token');
+  const share = await alice.post('/api/tracker/token', { currentPassword: 'testpass123' });
   const token = share.data.trackerToken;
   assert.ok(token);
 
@@ -177,8 +177,8 @@ test('consent: auto-tracking stays off until the user allows it', async () => {
 
   // No tracker token can be made before allowing auto-tracking, and turning
   // the public link on does not create one either.
-  assert.equal((await dave.post('/api/tracker/token')).status, 403);
-  const share = await dave.post('/api/share');
+  assert.equal((await dave.post('/api/tracker/token', { currentPassword: 'testpass123' })).status, 403);
+  const share = await dave.post('/api/share', { currentPassword: 'testpass123' });
   assert.equal(share.status, 200);
   assert.equal(share.data.trackerToken, null);
   assert.equal(share.data.trackerTokenSet, false);
@@ -186,7 +186,7 @@ test('consent: auto-tracking stays off until the user allows it', async () => {
   // Allow it, make a token, then turn it off again: submissions are dropped.
   const allowed = await dave.patch('/api/account/privacy', { autoTracking: true });
   assert.equal(allowed.data.user.autoTracking, true);
-  const token = (await dave.post('/api/tracker/token')).data.trackerToken;
+  const token = (await dave.post('/api/tracker/token', { currentPassword: 'testpass123' })).data.trackerToken;
   assert.ok(token);
   const headers = { Authorization: `Bearer ${token}` };
   const entry = {
@@ -209,7 +209,7 @@ test('consent: auto-tracking stays off until the user allows it', async () => {
 });
 
 test('browser-extension time takes priority over overlapping PC tracker time', async () => {
-  const token = (await alice.post('/api/tracker/token')).data.trackerToken;
+  const token = (await alice.post('/api/tracker/token', { currentPassword: 'testpass123' })).data.trackerToken;
   const headers = { Authorization: `Bearer ${token}` };
   // Use a window before the GTA entry so the two do not overlap.
   const start = isoSecondsAgo(7200);
@@ -439,10 +439,10 @@ test('public stats never expose chats, tasks, email, notes or tracker tokens', a
   const secretTask = await alice.post('/api/tasks', { title: 'Secret thesis chapter notes' });
   assert.equal(secretTask.status, 201);
 
-  const share = await alice.post('/api/share');
+  const share = await alice.post('/api/share', { currentPassword: 'testpass123' });
   const shareToken = share.data.shareToken;
   assert.ok(shareToken);
-  const trackerToken = (await alice.post('/api/tracker/token')).data.trackerToken;
+  const trackerToken = (await alice.post('/api/tracker/token', { currentPassword: 'testpass123' })).data.trackerToken;
 
   const page = await anon.get(`/api/public/share/${shareToken}`);
   assert.equal(page.status, 200);
@@ -461,7 +461,7 @@ test('public stats never expose chats, tasks, email, notes or tracker tokens', a
   // Disable the link, then regenerate it: the old link stays dead.
   await alice.del('/api/share');
   assert.equal((await anon.get(`/api/public/share/${shareToken}`)).status, 404);
-  const regen = await alice.post('/api/share');
+  const regen = await alice.post('/api/share', { currentPassword: 'testpass123' });
   assert.ok(regen.data.shareToken);
   assert.notEqual(regen.data.shareToken, shareToken);
   assert.equal((await anon.get(`/api/public/share/${shareToken}`)).status, 404);
@@ -469,8 +469,8 @@ test('public stats never expose chats, tasks, email, notes or tracker tokens', a
 });
 
 test('tracker token rotation and revocation invalidate the old token', async () => {
-  const first = (await alice.post('/api/tracker/token')).data.trackerToken;
-  const rotated = (await alice.post('/api/tracker/token')).data.trackerToken;
+  const first = (await alice.post('/api/tracker/token', { currentPassword: 'testpass123' })).data.trackerToken;
+  const rotated = (await alice.post('/api/tracker/token', { currentPassword: 'testpass123' })).data.trackerToken;
   assert.notEqual(first, rotated);
 
   const body = { entries: [{ kind: 'tool', name: 'Notepad', topic: 'Notepad', seconds: 30, id: 'rot-1-00000001' }] };
@@ -496,7 +496,7 @@ test('tracker token rotation and revocation invalidate the old token', async () 
 
   const info = await alice.get('/api/share');
   assert.equal(info.data.trackerTokenSet, false);
-  const fresh = await alice.post('/api/share');
+  const fresh = await alice.post('/api/share', { currentPassword: 'testpass123' });
   assert.ok(fresh.data.trackerToken);
   assert.equal((await alice.get('/api/share')).data.trackerToken, undefined);
 });

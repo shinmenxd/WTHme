@@ -141,7 +141,7 @@ test('email verification, password reset, sessions, export and deletion work', a
     assert.ok(sessions.data.sessions.length >= 2);
     assert.ok(sessions.data.sessions.some((session) => session.current));
 
-    const exported = await alice.get('/api/account/export');
+    const exported = await alice.post('/api/account/export', { currentPassword: 'testpass123' });
     assert.equal(exported.status, 200);
     const exportText = JSON.stringify(exported.data);
     assert.ok(!exportText.includes('password_hash'));

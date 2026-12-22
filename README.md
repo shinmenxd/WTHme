@@ -189,6 +189,8 @@ entries, even if a helper is still running.
 - Optional recovery email, verification, password reset, active-session
   management, account data export and account deletion.
 - Passwords are stored as scrypt hashes, never as plain text.
+- Sensitive account changes — email, tokens, data export and signing out
+  other sessions — ask for the current password again.
 - Per-user timezone, so your study day follows your clock, not the server's.
 - Public stats show numbers only — never chats, tasks, email or tokens.
 - Permission-first by design: auto-tracking and sharing your activity in

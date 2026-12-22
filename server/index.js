@@ -296,6 +296,61 @@ function requireAdmin(req, res, next) {
   return next();
 }
 
+function suppliedCurrentPassword(req) {
+  const value = req.body?.currentPassword ?? req.body?.password ?? req.headers['x-current-password'];
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Step-up check for actions that can turn a stolen session into permanent
+ * account takeover. Accounts with a password must prove it again; OAuth-only
+ * accounts must set a password first so there is something to prove.
+ */
+function requireReauth(req, res) {
+  if (!req.authRow.password_hash) {
+    res.status(403).json({
+      error: 'Set a password first, then confirm it to continue.',
+      code: 'reauth_required',
+    });
+    return false;
+  }
+  if (!verifyPassword(suppliedCurrentPassword(req), req.authRow.password_hash)) {
+    res.status(403).json({
+      error: 'Enter your current password to continue.',
+      code: 'reauth_required',
+    });
+    return false;
+  }
+  return true;
+}
+
+async function notifyAccountChange(row, subject, text) {
+  if (!row?.email || !row.email_verified) return false;
+  return sendMailSafe({ to: row.email, subject, text }, 'account-change');
+}
+
+/**
+ * Close the live socket belonging to a revoked session. clientsByUser and
+ * cleanupClient are defined with the realtime layer below; by the time any
+ * request runs they are initialised.
+ */
+function closeLiveClient(userId, { exceptTokenHash = null, onlyTokenHash = null, onlySessionId = null } = {}) {
+  const client = clientsByUser.get(userId);
+  if (!client) return false;
+  if (exceptTokenHash && client.sessionTokenHash === exceptTokenHash) return false;
+  if (onlyTokenHash && client.sessionTokenHash !== onlyTokenHash) return false;
+  if (onlySessionId && client.sessionId !== onlySessionId) return false;
+  client.status = idleStatus();
+  detachedStatusByUser.delete(userId);
+  try {
+    client.ws.close(4001, 'Session revoked');
+  } catch {
+    // Already closed.
+  }
+  cleanupClient(client);
+  return true;
+}
+
 function sessionTokenFor(res, userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
@@ -460,7 +515,12 @@ app.post('/api/auth/login', (req, res) => {
 
 app.post('/api/auth/logout', (req, res) => {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
-  if (token) store.deleteSession(sha256(token));
+  if (token) {
+    const tokenHash = sha256(token);
+    const auth = currentAuth(req);
+    store.deleteSession(tokenHash);
+    if (auth) closeLiveClient(auth.user.id, { onlyTokenHash: tokenHash });
+  }
   clearSessionCookie(res);
   return res.json({ ok: true });
 });
@@ -473,6 +533,7 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 
 app.post('/api/account/email', requireAuth, async (req, res) => {
   if (tooMany(res, `email:${req.user.id}`, limiters.emailChange, 'Too many email changes. Please wait and try again.')) return;
+  if (!requireReauth(req, res)) return;
   const email = cleanEmail(req.body?.email);
   if (!email) return res.status(400).json({ error: 'Please enter a valid email address.' });
   const existing = store.getUserByEmail(email);
@@ -482,6 +543,7 @@ app.post('/api/account/email', requireAuth, async (req, res) => {
   if (email === (req.authRow.email || null) && req.authRow.email_verified) {
     return res.json({ email, emailVerified: true, verificationSent: false });
   }
+  const previousEmailRow = { ...req.authRow };
   const { token, hash } = newEmailToken();
   store.setEmailWithVerificationToken(req.user.id, email, hash, Date.now() + 24 * HOUR);
   const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
@@ -493,6 +555,13 @@ app.post('/api/account/email', requireAuth, async (req, res) => {
     },
     'verify-email',
   );
+  if (previousEmailRow.email && previousEmailRow.email.toLowerCase() !== email) {
+    await notifyAccountChange(
+      previousEmailRow,
+      'Your Wthme email address was changed',
+      `The email address on your Wthme account was changed to ${email}.\n\nIf this was not you, sign in and change your password straight away.`,
+    );
+  }
   return res.json({ email, emailVerified: false, verificationSent });
 });
 
@@ -556,7 +625,7 @@ app.get('/api/auth/reset-password/:token', (req, res) => {
   return res.json({ valid: true });
 });
 
-app.post('/api/auth/reset-password', (req, res) => {
+app.post('/api/auth/reset-password', async (req, res) => {
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (password.length < 8 || password.length > 128) {
@@ -568,10 +637,16 @@ app.post('/api/auth/reset-password', (req, res) => {
   const userId = store.consumePasswordReset(sha256(token), hashPassword(password));
   if (!userId) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
   store.deleteAllUserSessions(userId);
+  closeLiveClient(userId);
+  await notifyAccountChange(
+    store.getUserById(userId),
+    'Your Wthme password was reset',
+    'Your Wthme password was just reset and all signed-in sessions were signed out.\n\nIf this was not you, reset your password again straight away.',
+  );
   return res.json({ ok: true });
 });
 
-app.post('/api/account/password', requireAuth, (req, res) => {
+app.post('/api/account/password', requireAuth, async (req, res) => {
   const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
   const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
   if (newPassword.length < 8 || newPassword.length > 128) {
@@ -584,6 +659,12 @@ app.post('/api/account/password', requireAuth, (req, res) => {
   }
   store.updatePasswordHash(req.user.id, hashPassword(newPassword));
   const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
+  closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
+  await notifyAccountChange(
+    req.authRow,
+    'Your Wthme password was changed',
+    'Your Wthme password was just changed and other signed-in sessions were signed out.\n\nIf this was not you, reset your password straight away.',
+  );
   return res.json({ ok: true, revokedOtherSessions: revoked });
 });
 
@@ -598,32 +679,44 @@ app.get('/api/account/sessions', requireAuth, (req, res) => {
 });
 
 app.delete('/api/account/sessions/others', requireAuth, (req, res) => {
+  if (!requireReauth(req, res)) return;
   const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
+  closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
   return res.json({ ok: true, revoked });
 });
 
 app.delete('/api/account/sessions/:id', requireAuth, (req, res) => {
+  // Signing out the current session is always allowed; revoking a different
+  // session is a sensitive action and needs the current password.
+  if (req.params.id !== req.sessionId && !requireReauth(req, res)) return;
   const removed = store.deleteSessionByPublicId(req.user.id, String(req.params.id));
   if (!removed) return res.status(404).json({ error: 'Session not found.' });
+  closeLiveClient(req.user.id, { onlySessionId: String(req.params.id) });
   if (req.params.id === req.sessionId) clearSessionCookie(res);
   return res.json({ ok: true, signedOutCurrent: req.params.id === req.sessionId });
 });
 
 app.delete('/api/account/sessions', requireAuth, (req, res) => {
+  if (!requireReauth(req, res)) return;
   const revoked = store.deleteAllUserSessions(req.user.id);
+  closeLiveClient(req.user.id);
   clearSessionCookie(res);
   return res.json({ ok: true, revoked });
 });
 
 /* --------------------- export and delete account --------------------- */
 
-app.get('/api/account/export', requireAuth, (req, res) => {
+function exportAccount(req, res) {
+  if (!requireReauth(req, res)) return;
   const data = store.exportUserData(req.user.id);
   if (!data) return res.status(404).json({ error: 'Account not found.' });
   res.setHeader('Content-Disposition', `attachment; filename="wthme-export-${req.user.username}.json"`);
   res.setHeader('Cache-Control', 'no-store');
   return res.json(data);
-});
+}
+
+app.get('/api/account/export', requireAuth, exportAccount);
+app.post('/api/account/export', requireAuth, exportAccount);
 
 app.delete('/api/account', requireAuth, (req, res) => {
   const confirmation = cleanText(req.body?.confirmation, 40).toLowerCase();
@@ -830,11 +923,13 @@ function resolveOAuthUser(provider, profile) {
       if (existingId && existingId !== profile.providerId) {
         throw new OAuthUserError('This email is already linked to a different sign-in.');
       }
+      // linkOAuth marks a matching claimed email verified and, when it was
+      // unverified, removes the old password/sessions/tokens so a squatter
+      // cannot keep access after the real owner signs in with the provider.
+      const wasUnverifiedClaim =
+        byEmail.email && byEmail.email.toLowerCase() === profile.email.toLowerCase() && !byEmail.email_verified;
       const linkedUser = store.linkOAuth(byEmail.id, provider, profile.providerId, profile.email, profile.avatar);
-      // A provider-verified email proves ownership of the address.
-      if (byEmail.email && byEmail.email.toLowerCase() === profile.email.toLowerCase() && !byEmail.email_verified) {
-        store.verifyEmailTokenDirect?.(byEmail.id);
-      }
+      if (wasUnverifiedClaim) closeLiveClient(byEmail.id);
       return linkedUser;
     }
   }
@@ -1864,6 +1959,7 @@ app.get('/api/share', requireAuth, (req, res) => {
 });
 
 app.post('/api/share', requireAuth, (req, res) => {
+  if (!requireReauth(req, res)) return;
   // A tracker token is only created once the user has allowed auto-tracking.
   // The plain-text token is returned only when it is created here.
   const token = store.ensureShareToken(req.user.id);
@@ -1887,6 +1983,7 @@ app.post('/api/tracker/token', requireAuth, (req, res) => {
     store.revokeTrackerToken(req.user.id);
     return res.json({ trackerToken: null, trackerTokenSet: false });
   }
+  if (!requireReauth(req, res)) return;
   if (req.user.autoTracking !== true) {
     return res.status(403).json({
       error: 'Allow auto-tracking first. You can turn it on from the Learning page or profile settings.',
@@ -2924,6 +3021,8 @@ wss.on('connection', (ws, _req, auth) => {
 
   const client = {
     ws,
+    sessionTokenHash: auth.tokenHash,
+    sessionId: auth.sessionId,
     userId: user.id,
     username: user.username,
     displayName: user.displayName,
@@ -3079,30 +3178,50 @@ app.use((err, req, res, next) => {
 /* ------------------------------ bootstrap ---------------------------- */
 
 function bootstrapAdmin() {
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
   const names = String(process.env.ADMIN_USERNAMES || '')
     .split(',')
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
   for (const username of names) {
-    const promoted = store.setUserRoleByUsername(username, 'admin');
-    if (promoted) logger.info('admin.promoted', { username });
+    const existing = store.getUserByUsername(username);
+    if (!existing) continue;
+    if (existing.role === 'admin') continue;
+    // Never promote an account just because its username was listed: anyone
+    // could register that name before the operator configures the server.
+    // Promotion needs proof — the account password must match ADMIN_PASSWORD.
+    if (adminPassword && existing.password_hash && verifyPassword(adminPassword, existing.password_hash)) {
+      store.setUserRole(existing.id, 'admin');
+      logger.info('admin.promoted', { username });
+    } else {
+      logger.warn('admin.promotion_refused', { username });
+    }
   }
   const adminUsername = cleanText(process.env.ADMIN_USERNAME, 20).toLowerCase();
-  const adminPassword = process.env.ADMIN_PASSWORD || '';
   if (adminUsername && adminPassword && adminPassword.length >= 8) {
     if (!/^[a-z0-9_]{3,20}$/.test(adminUsername)) {
       logger.warn('admin.bootstrap_invalid_username');
-    } else if (!store.getUserByUsername(adminUsername)) {
-      const created = store.createUser({
-        username: adminUsername,
-        displayName: 'Administrator',
-        passwordHash: hashPassword(adminPassword),
-      });
-      store.setUserRole(created.id, 'admin');
-      logger.info('admin.created', { username: adminUsername });
     } else {
-      store.setUserRoleByUsername(adminUsername, 'admin');
-      logger.info('admin.promoted', { username: adminUsername });
+      const existing = store.getUserByUsername(adminUsername);
+      if (!existing) {
+        const created = store.createUser({
+          username: adminUsername,
+          displayName: 'Administrator',
+          passwordHash: hashPassword(adminPassword),
+        });
+        store.setUserRole(created.id, 'admin');
+        logger.info('admin.created', { username: adminUsername });
+      } else if (existing.role === 'admin') {
+        // Already the bootstrap admin; nothing to do.
+      } else if (existing.password_hash && verifyPassword(adminPassword, existing.password_hash)) {
+        store.setUserRole(existing.id, 'admin');
+        logger.info('admin.promoted', { username: adminUsername });
+      } else {
+        // The name was registered with a different password. Refuse to hand
+        // it admin rights; the operator must choose another name or reset
+        // that account deliberately.
+        logger.warn('admin.promotion_refused', { username: adminUsername });
+      }
     }
   }
 }

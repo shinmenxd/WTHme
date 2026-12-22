@@ -305,6 +305,35 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, id);
 `);
 
+// One account per email address (case-insensitive). Older databases could
+// contain duplicate claims because the email index used to be non-unique;
+// keep the verified claim (then the oldest account) and clear the rest so
+// startup never fails and an unverified claim cannot block the real owner.
+{
+  const duplicates = db
+    .prepare(
+      `SELECT lower(email) AS email_key FROM users
+       WHERE email IS NOT NULL AND email <> ''
+       GROUP BY lower(email) HAVING COUNT(*) > 1`,
+    )
+    .all();
+  for (const { email_key: emailKey } of duplicates) {
+    const rows = db
+      .prepare(
+        'SELECT id FROM users WHERE lower(email) = ? ORDER BY email_verified DESC, id ASC',
+      )
+      .all(emailKey);
+    for (const row of rows.slice(1)) {
+      db.prepare(
+        'UPDATE users SET email = NULL, email_verified = 0, email_verify_token_hash = NULL, email_verify_expires_at = NULL WHERE id = ?',
+      ).run(row.id);
+    }
+  }
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(lower(email)) WHERE email IS NOT NULL AND email <> '';",
+  );
+}
+
 // Recorded learning time cannot be changed after it is saved. Wrong time = delete and add again.
 db.exec(`
   CREATE TRIGGER IF NOT EXISTS activities_time_immutable
@@ -465,16 +494,44 @@ export function createOAuthUser({ username, displayName, email, emailVerified = 
 export function linkOAuth(userId, provider, providerId, email, avatar) {
   const column = OAUTH_COLUMNS[provider];
   if (!column) throw new Error(`Unsupported OAuth provider: ${provider}`);
-  // Only fill an email when the account has none yet, or mark it verified when it matches.
-  if (email) {
-    const existing = db.prepare('SELECT email FROM users WHERE id = ?').get(userId);
-    if (existing && !existing.email) {
-      db.prepare(
-        `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1 WHERE id = ?`,
-      ).run(String(providerId), avatar ?? null, email, userId);
-      return getUserById(userId);
-    }
+  const existing = getUserById(userId);
+  if (!existing) return null;
+  const normalizedEmail = email ? String(email).toLowerCase() : null;
+  const matchesClaimedEmail =
+    normalizedEmail && existing.email && existing.email.toLowerCase() === normalizedEmail;
+
+  if (matchesClaimedEmail && !existing.email_verified) {
+    // The provider proved ownership of an address that was only claimed on
+    // this account. Whoever set the old password may not be the email owner,
+    // so that password (and any sessions/tokens minted under it) must not
+    // survive the link. The verified owner can set a fresh password.
+    db.prepare(
+      `UPDATE users
+       SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1,
+           email_verify_token_hash = NULL, email_verify_expires_at = NULL,
+           password_hash = '', password_reset_token_hash = NULL,
+           password_reset_expires_at = NULL, share_token = NULL,
+           tracker_token = NULL, tracker_token_hash = NULL
+       WHERE id = ?`,
+    ).run(String(providerId), avatar ?? null, normalizedEmail, userId);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    return getUserById(userId);
   }
+
+  if (normalizedEmail && !existing.email) {
+    db.prepare(
+      `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1 WHERE id = ?`,
+    ).run(String(providerId), avatar ?? null, normalizedEmail, userId);
+    return getUserById(userId);
+  }
+
+  if (matchesClaimedEmail && existing.email_verified) {
+    db.prepare(
+      `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ? WHERE id = ?`,
+    ).run(String(providerId), avatar ?? null, normalizedEmail, userId);
+    return getUserById(userId);
+  }
+
   db.prepare(
     `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?) WHERE id = ?`,
   ).run(String(providerId), avatar ?? null, userId);
@@ -704,7 +761,7 @@ export function createSession(tokenHash, userId, expiresAt, meta = {}) {
 export function getUserBySession(tokenHash) {
   return db
     .prepare(
-      `SELECT u.id, u.username, u.display_name, u.avatar, u.hide_from_compare, u.auto_tracking,
+      `SELECT u.id, u.username, u.display_name, u.password_hash, u.avatar, u.hide_from_compare, u.auto_tracking,
               u.share_activity, u.sounds_enabled, u.email, u.email_verified,
               u.timezone, u.role, u.suspended_until, u.suspended_reason, u.created_at,
               s.public_id AS session_public_id
