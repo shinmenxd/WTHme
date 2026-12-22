@@ -1322,10 +1322,14 @@ app.post('/api/sessions', requireAuth, (req, res) => {
     if (task) taskId = task.id;
   }
 
+  const rawKey = req.body?.idempotencyKey;
+  const idemKey =
+    typeof rawKey === 'string' && /^[A-Za-z0-9:_-]{8,128}$/.test(rawKey) ? rawKey : null;
   const session = store.logFocusSession(req.user.id, taskId, seconds, new Date(), {
     timeZone: req.user.timezone,
+    idemKey,
   });
-  return res.status(201).json({
+  return res.status(session.inserted === false ? 200 : 201).json({
     session,
     dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone),
   });
@@ -1501,6 +1505,7 @@ function deriveReportTarget(report, body) {
 }
 
 function kickClientFromRoom(roomId, userId, reason) {
+  closeTimerSegment(roomId, userId);
   const client = clientsByUser.get(userId);
   if (!client || client.roomId !== roomId) return;
   const presence = roomPresence.get(roomId);
@@ -1997,7 +2002,15 @@ app.post('/api/activity', requireAuth, (req, res) => {
     const parsed = cleanDay(req.body.day);
     if (!parsed) return res.status(400).json({ error: 'Please pick a valid day.' });
     if (parsed > today) return res.status(400).json({ error: 'You cannot log time for a future day.' });
+    const oldest = store.shiftDayKey ? store.shiftDayKey(today, -366) : null;
+    if (oldest && parsed < oldest) {
+      return res.status(400).json({ error: 'You can log time up to one year back.' });
+    }
     day = parsed;
+  }
+  const dayTotal = store.activitySecondsOnDay(req.user.id, day);
+  if (dayTotal + minutes * 60 > 24 * 60 * 60) {
+    return res.status(400).json({ error: 'That would put more than 24 hours on one day.' });
   }
 
   const entry = store.createActivity(req.user.id, {
@@ -2189,6 +2202,17 @@ app.post('/api/tracker/activity', (req, res) => {
     if (source === 'extension') {
       // Browser-extension time has priority. Remove overlapping PC-tracker browser time.
       store.trimPcTrackerOverlap(user.id, startMs, endMs);
+      // Whatever still overlaps is already-counted extension time (retry or
+      // duplicate report without a usable id) — do not credit it twice.
+      const overlap = store.trackerOverlapSeconds(user.id, startMs, endMs);
+      if (overlap > 0) {
+        rawSeconds -= overlap;
+        if (rawSeconds < 5) {
+          skipped += 1;
+          continue;
+        }
+        startMs = endMs - rawSeconds * 1000;
+      }
     } else {
       // PC tracker: drop time that was already counted (retries, double reports, extension time).
       const overlap = store.trackerOverlapSeconds(user.id, startMs, endMs);
@@ -2554,9 +2578,17 @@ function afterCallChange(client) {
   broadcastCalls();
 }
 
+function closeTimerSegment(roomId, userId) {
+  const timer = store.getRoomTimer(roomId);
+  if (timer?.runId && timer.phase === 'focus' && timer.status === 'running') {
+    store.closeTimerParticipant(timer.runId, userId, timerElapsedMs(timer, Date.now()));
+  }
+}
+
 function removeFromRoom(client) {
   const roomId = client.roomId;
   if (roomId == null) return;
+  closeTimerSegment(roomId, client.userId);
   if (client.callKey === `room:${roomId}`) leaveCall(client);
   client.roomId = null;
 
@@ -2651,32 +2683,47 @@ function nextPhaseInfo(timer, completedPhase, round) {
  * player who was in the room during this run, with an idempotency key so
  * reconnects, duplicates, and restarts cannot log the same round twice.
  */
+function timerElapsedMs(timer, nowMs) {
+  const raw =
+    timer.status === 'running'
+      ? timer.elapsedMs + Math.max(0, nowMs - (timer.startedAt ?? nowMs))
+      : timer.elapsedMs;
+  // Never credit past the scheduled end: server downtime after the round
+  // should have finished is not focus time.
+  return Math.min(raw, timer.durationSeconds * 1000);
+}
+
 function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
   const timer = store.getRoomTimer(roomId);
   if (!timer) return null;
-  let elapsedMs;
-  if (timer.status === 'running') {
-    elapsedMs = timer.elapsedMs + Math.max(0, nowMs - (timer.startedAt ?? nowMs));
-  } else if (timer.status === 'paused') {
-    elapsedMs = timer.elapsedMs;
-  } else {
-    return null;
-  }
+  if (timer.status !== 'running' && timer.status !== 'paused') return null;
+  const elapsedMs = timerElapsedMs(timer, nowMs);
+  const scheduledEndMs =
+    timer.status === 'running' && timer.startedAt != null
+      ? timer.startedAt + (timer.durationSeconds * 1000 - timer.elapsedMs)
+      : nowMs;
+  const endedAtMs = Math.min(nowMs, scheduledEndMs);
 
   const wasFocus = timer.phase === 'focus';
   let logged = 0;
-  if (log && wasFocus) {
-    const seconds = Math.round(elapsedMs / 1000);
-    if (seconds >= 60 && timer.runId) {
-      const participants = store.listTimerParticipants(timer.runId);
-      for (const participantId of participants) {
-        if (!store.getUserById(participantId)) continue;
-        const result = store.logFocusSession(participantId, null, seconds, new Date(nowMs), {
-          idemKey: `room:${roomId}:${timer.runId}:${participantId}`,
-          roomId,
-        });
-        if (result.inserted) logged += 1;
-      }
+  if (log && wasFocus && timer.runId) {
+    for (const participant of store.listTimerParticipants(timer.runId)) {
+      // Credit only the time this person was actually present in the round:
+      // accumulated closed segments plus any still-open segment, capped at
+      // the round's elapsed (itself capped at the scheduled duration).
+      const openSegmentMs =
+        participant.segmentStartedElapsedMs == null
+          ? 0
+          : Math.max(0, elapsedMs - participant.segmentStartedElapsedMs);
+      const presentMs = Math.min(participant.presentMs + openSegmentMs, elapsedMs);
+      const seconds = Math.floor(presentMs / 1000);
+      if (seconds < 60) continue;
+      if (!store.getUserById(participant.userId)) continue;
+      const result = store.logFocusSession(participant.userId, null, seconds, new Date(endedAtMs), {
+        idemKey: `room:${roomId}:${timer.runId}:${participant.userId}`,
+        roomId,
+      });
+      if (result.inserted) logged += 1;
     }
   }
 
@@ -2775,7 +2822,7 @@ function handleRoomTimer(client, msg) {
     const presence = roomPresence.get(roomId);
     const participants = new Set([client.userId]);
     if (presence) for (const memberClient of presence.values()) participants.add(memberClient.userId);
-    for (const userId of participants) store.addTimerParticipant(runId, roomId, userId);
+    for (const userId of participants) store.addTimerParticipant(runId, roomId, userId, 0);
     broadcastRoomState(roomId);
     broadcastLobby();
     return;
@@ -2783,7 +2830,8 @@ function handleRoomTimer(client, msg) {
 
   if (action === 'pause') {
     if (timer.status !== 'running') return sendError(client, 'The shared timer is not running.');
-    const elapsedMs = timer.elapsedMs + Math.max(0, now - (timer.startedAt ?? now));
+    const elapsedMs = timerElapsedMs(timer, now);
+    if (timer.runId) store.closeAllTimerParticipants(timer.runId, elapsedMs);
     store.updateRoomTimer(roomId, { status: 'paused', elapsedMs, startedAt: null });
     broadcastRoomState(roomId);
     broadcastLobby();
@@ -2793,6 +2841,12 @@ function handleRoomTimer(client, msg) {
   if (action === 'resume') {
     if (timer.status !== 'paused') return sendError(client, 'The shared timer is not paused.');
     store.updateRoomTimer(roomId, { status: 'running', startedAt: now });
+    if (timer.runId && timer.phase === 'focus') {
+      const presence = roomPresence.get(roomId);
+      const present = new Set([client.userId]);
+      if (presence) for (const memberClient of presence.values()) present.add(memberClient.userId);
+      for (const userId of present) store.addTimerParticipant(timer.runId, roomId, userId, timer.elapsedMs);
+    }
     broadcastRoomState(roomId);
     broadcastLobby();
     return;
@@ -2912,7 +2966,7 @@ function handleMessage(client, raw) {
       presence.set(client.userId, client);
       const timer = store.getRoomTimer(roomId);
       if (timer?.status === 'running' && timer.phase === 'focus' && timer.runId) {
-        store.addTimerParticipant(timer.runId, roomId, client.userId);
+        store.addTimerParticipant(timer.runId, roomId, client.userId, timerElapsedMs(timer, Date.now()));
       }
       broadcastRoomState(roomId);
       broadcastLobby();
@@ -3398,7 +3452,14 @@ timerTick.unref?.();
 // Recover shared timers that finished while the server was down or restarting.
 advanceAllDueTimers();
 
+const PID_FILE = path.join(DATA_DIR, 'server.pid');
 server.listen(PORT, HOST, () => {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(PID_FILE, String(process.pid));
+  } catch {
+    // The pid file only guards the restore script; never block startup.
+  }
   logger.info('server.started', {
     url: `http://${HOST}:${PORT}`,
     production: IS_PRODUCTION,
@@ -3411,6 +3472,11 @@ server.listen(PORT, HOST, () => {
 });
 
 function shutdown() {
+  try {
+    fs.rmSync(PID_FILE, { force: true });
+  } catch {
+    // Ignore: a stale pid file is detected by the restore script.
+  }
   for (const ws of wss.clients) ws.terminate();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 3000).unref();

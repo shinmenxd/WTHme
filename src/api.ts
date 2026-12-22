@@ -210,14 +210,38 @@ export const api = {
   deleteTask: (id: number) =>
     request<{ ok: true; dashboard: Dashboard }>(`/api/tasks/${id}`, { method: 'DELETE' }),
 
-  logSession: (durationSeconds: number, taskId: number | null) =>
-    request<{
-      session: { id: number; durationSeconds: number; durationMinutes: number; endedAt: string };
-      dashboard: Dashboard;
-    }>('/api/sessions', {
-      method: 'POST',
-      body: JSON.stringify({ durationSeconds, taskId }),
-    }),
+  // Retries reuse the same idempotency key, so a timeout-then-retry (or a
+  // second tab finishing the same stored timer) can never double-count,
+  // and a flaky connection does not silently lose the finished round.
+  logSession: async (
+    durationSeconds: number,
+    taskId: number | null,
+    idempotencyKey?: string,
+  ) => {
+    const key =
+      idempotencyKey ??
+      `personal:${Date.now()}:${Math.random().toString(36).slice(2, 12)}`;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await request<{
+          session: { id: number; durationSeconds: number; durationMinutes: number; endedAt: string };
+          dashboard: Dashboard;
+        }>('/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({ durationSeconds, taskId, idempotencyKey: key }),
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch (error) {
+        lastError = error;
+        const retryable =
+          error instanceof ApiError && (error.status === 0 || error.status >= 500);
+        if (!retryable || attempt === 2) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  },
 
   leaderboard: (range: Range) =>
     request<{ range: Range; rows: LeaderboardRow[] }>(`/api/leaderboard?range=${range}`),

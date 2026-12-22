@@ -277,6 +277,8 @@ ensureColumn('rooms', 'timer_updated_at', 'INTEGER');
 ensureColumn('messages', 'room_id', 'INTEGER REFERENCES rooms(id) ON DELETE CASCADE');
 ensureColumn('messages', 'deleted_at', 'TEXT');
 ensureColumn('messages', 'deleted_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+ensureColumn('room_timer_participants', 'present_ms', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('room_timer_participants', 'segment_started_elapsed_ms', 'INTEGER');
 
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
@@ -1025,14 +1027,14 @@ export function getLeaderboard(range = 'week', now = new Date()) {
     let focusSeconds = 0;
     let sessions = 0;
     for (const row of focusByUser.get(userId) ?? []) {
-      if (row.day >= fromDay) {
+      if (row.day >= fromDay && row.day <= todayKey) {
         focusSeconds += Number(row.duration_seconds);
         sessions += 1;
       }
     }
     let tasksDone = 0;
     for (const day of taskCounts.get(userId) ?? []) {
-      if (day >= fromDay) tasksDone += 1;
+      if (day >= fromDay && day <= todayKey) tasksDone += 1;
     }
     return {
       userId,
@@ -1489,18 +1491,50 @@ export function updateRoomTimer(roomId, fields) {
   return getRoomTimer(roomId);
 }
 
-export function addTimerParticipant(runId, roomId, userId) {
+export function addTimerParticipant(runId, roomId, userId, elapsedMs = 0) {
   if (!runId) return;
+  const start = Math.max(0, Math.round(elapsedMs));
   db.prepare(
-    'INSERT OR IGNORE INTO room_timer_participants (run_id, room_id, user_id, joined_at) VALUES (?, ?, ?, ?)',
-  ).run(runId, roomId, userId, new Date().toISOString());
+    `INSERT INTO room_timer_participants
+       (run_id, room_id, user_id, joined_at, present_ms, segment_started_elapsed_ms)
+     VALUES (?, ?, ?, ?, 0, ?)
+     ON CONFLICT(run_id, user_id) DO UPDATE SET
+       segment_started_elapsed_ms = COALESCE(segment_started_elapsed_ms, excluded.segment_started_elapsed_ms)`,
+  ).run(runId, roomId, userId, new Date().toISOString(), start);
+}
+
+/** Close one participant's open presence segment at the given timer elapsed. */
+export function closeTimerParticipant(runId, userId, elapsedMs) {
+  if (!runId) return;
+  const row = db
+    .prepare('SELECT present_ms, segment_started_elapsed_ms FROM room_timer_participants WHERE run_id = ? AND user_id = ?')
+    .get(runId, userId);
+  if (!row || row.segment_started_elapsed_ms == null) return;
+  const segment = Math.max(0, Math.round(elapsedMs) - Number(row.segment_started_elapsed_ms));
+  db.prepare(
+    'UPDATE room_timer_participants SET present_ms = ?, segment_started_elapsed_ms = NULL WHERE run_id = ? AND user_id = ?',
+  ).run(Number(row.present_ms || 0) + segment, runId, userId);
+}
+
+export function closeAllTimerParticipants(runId, elapsedMs) {
+  if (!runId) return;
+  for (const participant of listTimerParticipants(runId)) {
+    closeTimerParticipant(runId, participant.userId, elapsedMs);
+  }
 }
 
 export function listTimerParticipants(runId) {
   return db
-    .prepare('SELECT user_id FROM room_timer_participants WHERE run_id = ? ORDER BY user_id ASC')
+    .prepare(
+      'SELECT user_id, present_ms, segment_started_elapsed_ms FROM room_timer_participants WHERE run_id = ? ORDER BY user_id ASC',
+    )
     .all(runId)
-    .map((row) => Number(row.user_id));
+    .map((row) => ({
+      userId: Number(row.user_id),
+      presentMs: Number(row.present_ms || 0),
+      segmentStartedElapsedMs:
+        row.segment_started_elapsed_ms == null ? null : Number(row.segment_started_elapsed_ms),
+    }));
 }
 
 export function listRoomsWithRunningTimers() {
@@ -1573,11 +1607,27 @@ export function updateActivity(userId, activityId, { kind, name, topic }) {
 }
 
 export function removeActivity(userId, activityId) {
+  const existing = db
+    .prepare('SELECT id FROM activities WHERE id = ? AND user_id = ?')
+    .get(activityId, userId);
+  if (!existing) return false;
+  // The tracker event is the dedupe/overlap record for this entry; deleting
+  // the entry must delete it too or the period stays blocked from re-tracking
+  // and keeps showing up in exports.
+  db.prepare('DELETE FROM tracker_events WHERE user_id = ? AND activity_id = ?').run(userId, activityId);
   const info = db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(activityId, userId);
   return Number(info.changes) > 0;
 }
 
+export function activitySecondsOnDay(userId, day) {
+  const row = db
+    .prepare('SELECT COALESCE(SUM(seconds), 0) AS seconds FROM activities WHERE user_id = ? AND day = ?')
+    .get(userId, day);
+  return Number(row.seconds);
+}
+
 export function clearAutoActivities(userId) {
+  db.prepare('DELETE FROM tracker_events WHERE user_id = ?').run(userId);
   const info = db
     .prepare("DELETE FROM activities WHERE user_id = ? AND source = 'tracker'")
     .run(userId);
@@ -1607,9 +1657,9 @@ export function getActivitySummary(userId, range = 'week', now = new Date(), tim
 
   const rows = db
     .prepare(
-      'SELECT kind, name, topic, seconds, day, source FROM activities WHERE user_id = ? AND day >= ? ORDER BY day DESC, id DESC',
+      'SELECT kind, name, topic, seconds, day, source FROM activities WHERE user_id = ? AND day >= ? AND day <= ? ORDER BY day DESC, id DESC',
     )
-    .all(userId, fromKey);
+    .all(userId, fromKey, today);
 
   let totalSeconds = 0;
   let manualSeconds = 0;
@@ -1782,55 +1832,56 @@ export function trimPcTrackerOverlap(userId, startMs, endMs) {
     .all(userId, startMs, endMs);
   let removedSeconds = 0;
   for (const row of rows) {
-    const overlapMs = Math.max(
-      0,
-      Math.min(endMs, Number(row.ended_at)) - Math.max(startMs, Number(row.started_at)),
-    );
+    const rowStart = Number(row.started_at);
+    const rowEnd = Number(row.ended_at);
+    const overlapMs = Math.max(0, Math.min(endMs, rowEnd) - Math.max(startMs, rowStart));
     const overlapSec = Math.round(overlapMs / 1000);
     if (overlapSec <= 0) continue;
-    if (row.activity_id != null) {
-      const activity = db
-        .prepare('SELECT * FROM activities WHERE id = ? AND user_id = ?')
-        .get(row.activity_id, userId);
-      if (activity) {
-        const left = Number(activity.seconds) - overlapSec;
-        if (left >= 5) {
-          // Re-insert with the smaller time; the immutable trigger blocks direct edits.
-          db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(activity.id, userId);
-          const replacement = createActivity(userId, {
-            kind: activity.kind,
-            name: activity.name,
-            topic: activity.topic,
-            seconds: left,
-            day: activity.day,
-            source: 'tracker',
-          });
-          const rowStart = Number(row.started_at);
-          const rowEnd = Number(row.ended_at);
-          const afterMs = rowEnd - endMs;
-          const beforeMs = startMs - rowStart;
-          let newStart;
-          let newEnd;
-          if (afterMs >= beforeMs && afterMs > 0) {
-            newStart = Math.max(rowStart, endMs);
-            newEnd = rowEnd;
-          } else {
-            newStart = rowStart;
-            newEnd = Math.min(rowEnd, startMs);
-          }
-          if (newEnd - newStart > 0) {
-            db.prepare(
-              'UPDATE tracker_events SET activity_id = ?, started_at = ?, ended_at = ?, seconds = ? WHERE id = ?',
-            ).run(replacement.id, newStart, newEnd, left, row.id);
-            continue;
-          }
-        } else {
-          db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(activity.id, userId);
-        }
-      }
+    removedSeconds += overlapSec;
+
+    // The surviving time is up to two segments: before and after the trimmed
+    // window. Keep both, each with a window that matches its seconds, so
+    // later overlap maths and re-tracking see the real surviving periods.
+    const segments = [
+      { start: rowStart, end: Math.min(rowEnd, startMs) },
+      { start: Math.max(rowStart, endMs), end: rowEnd },
+    ]
+      .map((segment) => ({ ...segment, seconds: Math.round((segment.end - segment.start) / 1000) }))
+      .filter((segment) => segment.seconds >= 5);
+
+    const activity =
+      row.activity_id != null
+        ? db.prepare('SELECT * FROM activities WHERE id = ? AND user_id = ?').get(row.activity_id, userId)
+        : null;
+    if (activity) {
+      // Re-insert with the smaller time; the immutable trigger blocks direct edits.
+      db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(activity.id, userId);
     }
     db.prepare('DELETE FROM tracker_events WHERE id = ?').run(row.id);
-    removedSeconds += overlapSec;
+
+    for (const segment of segments) {
+      let activityId = null;
+      if (activity) {
+        activityId = createActivity(userId, {
+          kind: activity.kind,
+          name: activity.name,
+          topic: activity.topic,
+          seconds: segment.seconds,
+          day: activity.day,
+          source: 'tracker',
+        }).id;
+      }
+      recordTrackerEvent({
+        userId,
+        activityId,
+        source: 'pc',
+        name: row.name,
+        startedAt: segment.start,
+        endedAt: segment.end,
+        seconds: segment.seconds,
+        idKey: null,
+      });
+    }
   }
   return removedSeconds;
 }
@@ -1874,9 +1925,9 @@ export function getPublicShare(token, now = new Date()) {
   const weekRows = db
     .prepare(
       `SELECT day, COALESCE(SUM(duration_seconds), 0) AS seconds
-       FROM focus_sessions WHERE user_id = ? AND day >= ? GROUP BY day`,
+       FROM focus_sessions WHERE user_id = ? AND day >= ? AND day <= ? GROUP BY day`,
     )
-    .all(userId, weekStart);
+    .all(userId, weekStart, today);
   const weekMap = new Map(weekRows.map((row) => [row.day, Number(row.seconds)]));
   let weekSeconds = 0;
   const weekByDay = [];
@@ -2010,23 +2061,23 @@ export function softDeleteMessage(messageId, moderatorId) {
   return getMessage(messageId);
 }
 
-export function listMessagesAuthoredBy(userId, limit = 1000) {
+export function listMessagesAuthoredBy(userId, limit = 1000, offset = 0) {
   return db
     .prepare(
       `SELECT m.*, u.display_name, u.avatar FROM messages m JOIN users u ON u.id = m.sender_id
-       WHERE m.sender_id = ? ORDER BY m.id DESC LIMIT ?`,
+       WHERE m.sender_id = ? ORDER BY m.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(userId, limit)
+    .all(userId, limit, offset)
     .map(messageOut);
 }
 
-export function listDmMessagesForUser(userId, limit = 2000) {
+export function listDmMessagesForUser(userId, limit = 2000, offset = 0) {
   return db
     .prepare(
       `SELECT m.*, u.display_name, u.avatar FROM messages m JOIN users u ON u.id = m.sender_id
-       WHERE m.recipient_id = ? ORDER BY m.id DESC LIMIT ?`,
+       WHERE m.recipient_id = ? ORDER BY m.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(userId, limit)
+    .all(userId, limit, offset)
     .map(messageOut);
 }
 
@@ -2332,8 +2383,42 @@ export function exportUserData(userId) {
       createdAt: row.created_at,
     }));
 
+  // Export must never silently truncate: learning entries and messages are
+  // read in full (paged internally), and the counts below let the user
+  // verify completeness. truncated stays false unless a future cap returns.
+  const learningEntries = [];
+  for (let offset = 0; ; offset += 500) {
+    const page = db
+      .prepare('SELECT * FROM activities WHERE user_id = ? ORDER BY day DESC, id DESC LIMIT 500 OFFSET ?')
+      .all(userId, offset)
+      .map(activityOut);
+    learningEntries.push(...page);
+    if (page.length < 500) break;
+  }
+  const authored = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = listMessagesAuthoredBy(userId, 1000, offset);
+    authored.push(...page);
+    if (page.length < 1000) break;
+  }
+  const received = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = listDmMessagesForUser(userId, 1000, offset);
+    received.push(...page);
+    if (page.length < 1000) break;
+  }
+
   return {
     exportedAt: new Date().toISOString(),
+    truncated: false,
+    counts: {
+      tasks: tasks.length,
+      focusSessions: focusSessions.length,
+      learningEntries: learningEntries.length,
+      trackerEvents: trackerEvents.length,
+      messagesAuthored: authored.length,
+      directMessagesReceived: received.length,
+    },
     profile: {
       id: Number(user.id),
       username: user.username,
@@ -2349,12 +2434,12 @@ export function exportUserData(userId) {
     },
     tasks,
     focusSessions,
-    learningEntries: listActivities(userId, 200),
+    learningEntries,
     trackerEvents,
     rooms: { memberships, owned: roomsOwned },
     messages: {
-      authored: listMessagesAuthoredBy(userId),
-      directMessagesReceived: listDmMessagesForUser(userId),
+      authored,
+      directMessagesReceived: received,
     },
     reportsFiled,
     blockedUsers: listBlockedUsers(userId),
@@ -2391,4 +2476,4 @@ export function deleteUserAccount(userId) {
   return Number(info.changes) > 0;
 }
 
-export { shiftDays };
+export { shiftDays, shiftDayKey };

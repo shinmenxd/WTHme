@@ -334,7 +334,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
   }, [tasks, timer.selectedTask, dataLoading]);
 
   const finishRound = useCallback(
-    async (finishedMode: TimerMode, finishedRound: number, finishedTask: SelectedTask | null) => {
+    async (finishedMode: TimerMode, finishedRound: number, finishedTask: SelectedTask | null, finishedEndAt: number | null = null) => {
       playChime();
 
       if (finishedMode === 'focus') {
@@ -351,7 +351,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
         }));
 
         try {
-          const result = await api.logSession(durationsRef.current.focus, finishedTask?.id ?? null);
+          const result = await api.logSession(
+            durationsRef.current.focus,
+            finishedTask?.id ?? null,
+            `personal:${finishedEndAt ?? Date.now()}:${finishedRound}`,
+          );
           setDashboard(result.dashboard);
           setLastCompletedAt(Date.now());
           // Keep the task time labels in step with the new round.
@@ -399,7 +403,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
       if (left <= 0) {
         if (completingRef.current) return;
         completingRef.current = true;
-        void finishRound(finishedMode, finishedRound, finishedTask).finally(() => {
+        void finishRound(finishedMode, finishedRound, finishedTask, endAt).finally(() => {
           completingRef.current = false;
         });
         return;
@@ -498,7 +502,11 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     }));
 
     try {
-      const result = await api.logSession(elapsed, task?.id ?? null);
+      const result = await api.logSession(
+        elapsed,
+        task?.id ?? null,
+        `personal-early:${current.endAt ?? Date.now()}:${elapsed}`,
+      );
       setDashboard(result.dashboard);
       setLastCompletedAt(Date.now());
       // Keep the task time labels in step with the new round.
@@ -532,13 +540,16 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
     [notify],
   );
 
+  const stoppingStopwatchRef = useRef(false);
   const stopStopwatch = useCallback(async () => {
     const current = stopwatchRef.current;
-    if (!current) return;
+    if (!current || stoppingStopwatchRef.current) return;
+    stoppingStopwatchRef.current = true;
     playStopChime();
     setStopwatch(null);
     const elapsed = Math.floor((Date.now() - current.startedAt) / 1000);
     if (elapsed < 60) {
+      stoppingStopwatchRef.current = false;
       notify(`Stopped "${current.activity}" after ${elapsed}s — under a minute, so nothing was logged.`, 'info');
       return;
     }
@@ -557,7 +568,7 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
         }
       }
       const logged = Math.min(elapsed, 4 * 60 * 60);
-      const result = await api.logSession(logged, taskId);
+      const result = await api.logSession(logged, taskId, `stopwatch:${current.startedAt}`);
       setDashboard(result.dashboard);
       setLastCompletedAt(Date.now());
       api
@@ -575,6 +586,8 @@ export function PomodoroProvider({ children }: { children: ReactNode }) {
         error instanceof ApiError ? error.message : 'The stopwatch stopped, but the time could not be saved.',
         'error',
       );
+    } finally {
+      stoppingStopwatchRef.current = false;
     }
   }, [notify, tasks]);
 
