@@ -7,7 +7,10 @@ storage is not enough.
 ## Before the first public invite
 
 1. Choose the public domain and enable HTTPS.
-2. Set `APP_URL` to that exact address, without a trailing slash.
+2. Set `APP_URL` to that exact address, without a trailing slash. This is
+   required outside local development: the server refuses to start without
+   it, so reset/verification/OAuth links can never be steered by request
+   headers.
 3. Set `NODE_ENV=production`, `HOST=0.0.0.0`, `DATA_DIR=/data`,
    `TRUST_PROXY=1` and `COOKIE_SECURE=1`.
 4. Mount a persistent disk at `/data`.

@@ -50,6 +50,40 @@ const ALLOWED_ORIGINS = new Set(
 const AVATAR_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const OAUTH_STATE_COOKIE = 'nook_oauth_state';
 const APP_URL = String(process.env.APP_URL || process.env.WTHME_URL || '').replace(/\/+$/, '');
+// The dev mail outbox serves live reset/verify tokens over HTTP, so it is
+// off unless an operator explicitly turns it on for local work, and it can
+// never be enabled in production or staging.
+const IS_LOCAL_ENV =
+  !process.env.NODE_ENV || process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+const DEV_MAIL_OUTBOX_ENABLED =
+  IS_LOCAL_ENV && (process.env.DEV_MAIL_OUTBOX === '1' || process.env.DEV_MAIL_OUTBOX === 'true');
+
+// Password-reset, verification and OAuth links are built from APP_URL.
+// Without it they would fall back to request headers, which an attacker can
+// poison (Host / X-Forwarded-Host) to send victims to a look-alike site
+// carrying a live token. Refuse to start a hosted deployment without it
+// instead of warning and carrying on. Desktop local mode sets APP_URL
+// itself, and plain local development may leave it unset.
+if (!IS_LOCAL_ENV && !APP_URL) {
+  console.error(
+    'APP_URL is not set. Set APP_URL to the public address of this deployment ' +
+      '(for example https://wthme.example.com) so password-reset, verification ' +
+      'and sign-in links cannot be poisoned through request headers. Refusing to start.',
+  );
+  process.exit(1);
+}
+if (APP_URL) {
+  let parsedAppUrl;
+  try {
+    parsedAppUrl = new URL(APP_URL);
+  } catch {
+    parsedAppUrl = null;
+  }
+  if (!parsedAppUrl || (parsedAppUrl.protocol !== 'http:' && parsedAppUrl.protocol !== 'https:')) {
+    console.error(`APP_URL must be a full http(s) address, got: ${APP_URL}. Refusing to start.`);
+    process.exit(1);
+  }
+}
 const OAUTH_PROVIDERS = {
   google: {
     label: 'Google',
@@ -259,8 +293,19 @@ function publicUser(row) {
   };
 }
 
+/**
+ * Base for links that leave the server (reset/verify mail, OAuth callbacks).
+ * APP_URL always wins when set, so request headers can never steer a link.
+ * The header fallback exists only for local development without APP_URL, and
+ * forwarded host/proto are honoured only when TRUST_PROXY says a proxy we
+ * control is in front — never unconditionally.
+ */
 function cleanBaseUrl(req) {
   if (APP_URL) return APP_URL;
+  if (TRUST_PROXY) {
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+    if (forwardedHost) return `${req.protocol}://${forwardedHost}`;
+  }
   return `${req.protocol}://${req.get('host')}`;
 }
 
@@ -756,12 +801,10 @@ function oauthReady(provider) {
 }
 
 function oauthBaseUrl(req) {
-  if (APP_URL) return APP_URL;
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-  const proto = forwardedProto || req.protocol;
-  const host = forwardedHost || req.get('host');
-  return `${proto}://${host}`;
+  // Same rules as mail links: APP_URL first, forwarded headers only behind
+  // a trusted proxy. (Express already applies X-Forwarded-Proto to
+  // req.protocol when trust proxy is on.)
+  return cleanBaseUrl(req);
 }
 
 function oauthRedirectUri(req, provider) {
@@ -2012,6 +2055,7 @@ app.post('/api/tracker/activity', (req, res) => {
       : '';
   const user = store.getUserByTrackerToken(token);
   if (!user) return res.status(401).json({ error: 'Tracker token is not correct.' });
+  if (store.isSuspended(user)) return res.status(403).json({ error: 'This account is suspended.' });
   if (tooMany(res, `tracker:${user.id}`, limiters.tracker, 'Too many tracker updates. Please wait a minute.')) return;
 
   const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 100) : [];
@@ -2199,9 +2243,11 @@ app.get('/api/ready', (req, res) => {
   });
 });
 
-// Dev-only mail outbox for local testing and automated tests. Never in production.
+// Dev-only mail outbox for local testing. It returns live reset/verify
+// tokens, so it stays off (404) unless DEV_MAIL_OUTBOX=1 is set explicitly
+// in a local development/test environment — never in production or staging.
 app.get('/api/dev/mail', (req, res) => {
-  if (!mailer.isDev) return res.status(404).json({ error: 'Not found.' });
+  if (!DEV_MAIL_OUTBOX_ENABLED || !mailer.isDev) return res.status(404).json({ error: 'Not found.' });
   return res.json({ messages: mailer.getDevOutbox() });
 });
 
@@ -3231,9 +3277,6 @@ bootstrapAdmin();
 const voiceResolved = resolveVoiceConfig();
 if (!voiceResolved.turnConfigured) {
   logger.warn('voice.turn_missing', { production: IS_PRODUCTION });
-}
-if (IS_PRODUCTION && !APP_URL) {
-  logger.warn('config.app_url_missing');
 }
 if (IS_PRODUCTION && mailer.mode === 'none') {
   logger.warn('mail.provider_missing', { hint: 'Set MAIL_PROVIDER=resend or smtp to send verification and reset emails.' });

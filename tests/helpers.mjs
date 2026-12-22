@@ -33,6 +33,8 @@ export async function startServer(extraEnv = {}) {
       COOKIE_SECURE: '0',
       ALLOWED_ORIGINS: '',
       TRUST_PROXY: '',
+      APP_URL: '',
+      DEV_MAIL_OUTBOX: '',
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

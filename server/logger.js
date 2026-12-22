@@ -5,12 +5,32 @@
 const SECRET_KEY = /pass|secret|token|authorization|cookie|session|credential|otp|reset/i;
 const PRIVATE_KEY = /^(body|message|text|content|email|ip|userAgent|sdp|candidate)$/i;
 
+// Some live credentials travel inside URL paths (public share links, room
+// invite accepts, password-reset status checks) or query strings
+// (reset/verify links). The request logger records paths, so those segments
+// must be blanked before anything is written, or a log reader could replay
+// a still-valid token.
+const TOKEN_PATH_PATTERNS = [
+  /(\/api\/public\/share\/)[^/?#\s]+/gi,
+  /(\/api\/auth\/reset-password\/)[^/?#\s]+/gi,
+  /(\/api\/invites\/)[^/?#\s]+/gi,
+  /(\/share\/)[^/?#\s]+/gi,
+  /(\/reset-password\?[^\s]*?\btoken=)[^&#\s]+/gi,
+  /([?&](?:token|code|verifyEmail|invite|shareToken|trackerToken)=)[^&#\s]+/gi,
+];
+
+export function redactPath(value) {
+  let out = String(value ?? '');
+  for (const pattern of TOKEN_PATH_PATTERNS) out = out.replace(pattern, '$1[redacted]');
+  return out;
+}
+
 export function redact(value, depth = 0) {
   if (value == null) return value;
   if (depth > 4) return '[truncated]';
   if (typeof value === 'string') {
     // Hide bearer tokens and long opaque secrets that might sit inside strings.
-    return value
+    return redactPath(value)
       .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
       .replace(/nook_session=[^;\s]+/gi, 'nook_session=[redacted]')
       .slice(0, 500);
@@ -136,10 +156,12 @@ export function createLogger(env = process.env) {
       sendSentry('error', event, payload, error);
     },
     http: (req, res, durationMs) => {
-      // Only path (never query string, which can hold one-time codes) and no cookies.
+      // Only path (never query string, which can hold one-time codes) and no
+      // cookies. Token-bearing path segments are redacted: share, invite and
+      // reset tokens are live credentials, not log material.
       write('info', 'http.request', {
         method: req.method,
-        path: String(req.path || '').slice(0, 200),
+        path: redactPath(String(req.path || '')).slice(0, 200),
         status: res.statusCode,
         durationMs: Math.round(durationMs),
       });

@@ -9,7 +9,7 @@
     "start": "node server/index.js",
     "check": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --test tests/unit.test.mjs tests/db.test.mjs tests/api.test.mjs tests/realtime.test.mjs tests/p0.test.mjs tests/tracker.test.mjs tests/security-batch1.test.mjs",
+    "test": "node --test tests/unit.test.mjs tests/db.test.mjs tests/api.test.mjs tests/realtime.test.mjs tests/p0.test.mjs tests/tracker.test.mjs tests/security-batch1.test.mjs tests/security-batch2.test.mjs",
     "test:e2e": "playwright test",
     "backup": "node scripts/backup-db.mjs",
     "backup:restore": "node scripts/restore-db.mjs",

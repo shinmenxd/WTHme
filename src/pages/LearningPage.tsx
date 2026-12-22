@@ -27,6 +27,7 @@ import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { AppIcon } from '../components/AppIcon';
 import { ConsentCard } from '../components/ConsentCard';
+import { useReauthPrompt } from '../components/ReauthPrompt';
 import {
   formatDuration,
   fullDayLabel,
@@ -129,6 +130,7 @@ async function copyText(text: string): Promise<boolean> {
 
 export function LearningPage() {
   const { user, updatePrivacy } = useAuth();
+  const { confirmWithPassword, reauthDialog } = useReauthPrompt();
   const { notify } = useStudy();
 
   const [range, setRange] = useState<ActivityRange>('week');
@@ -405,7 +407,10 @@ export function LearningPage() {
   const handleEnableShare = async () => {
     setShareBusy(true);
     try {
-      const result = await api.enableShare();
+      const result = await confirmWithPassword('create your public stats link', (password) =>
+        api.enableShare(password),
+      );
+      if (!result) return;
       setShare(result);
       if (result.trackerToken) setShowToken(true);
       notify('Your public stats link is ready.', 'success');
@@ -440,7 +445,10 @@ export function LearningPage() {
     if (!window.confirm('Make a new tracker token? The old token will stop working.')) return;
     setTokenBusy(true);
     try {
-      const result = await api.rotateTrackerToken();
+      const result = await confirmWithPassword('make a new tracker token', (password) =>
+        api.rotateTrackerToken(password),
+      );
+      if (!result) return;
       setShare((current) => ({
         ...current,
         trackerToken: result.trackerToken,
@@ -1275,6 +1283,7 @@ export function LearningPage() {
           </section>
         </aside>
       </div>
+      {reauthDialog}
     </>
   );
 }

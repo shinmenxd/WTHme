@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createClient, sleep, startServer, wsConnect } from './helpers.mjs';
 
 async function withServer(fn, env = {}) {
-  const server = await startServer({ ADMIN_USERNAME: 'admin_p0', ADMIN_PASSWORD: 'adminpass123', ...env });
+  const server = await startServer({ ADMIN_USERNAME: 'admin_p0', ADMIN_PASSWORD: 'adminpass123', DEV_MAIL_OUTBOX: '1', ...env });
   try {
     await fn(server);
   } finally {

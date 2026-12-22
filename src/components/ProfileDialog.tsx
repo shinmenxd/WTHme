@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useStudy } from '../context/PomodoroContext';
 import { Avatar } from './Avatar';
+import { useReauthPrompt } from './ReauthPrompt';
 import type { AccountSession } from '../types';
 
 async function photoToDataUrl(file: File): Promise<string> {
@@ -266,6 +267,7 @@ function PrivacySettings() {
 function AccountSettings() {
   const { user, refreshUser, clearUser } = useAuth();
   const { notify } = useStudy();
+  const { confirmWithPassword, reauthDialog } = useReauthPrompt();
   const [email, setEmail] = useState(user?.email ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -321,7 +323,8 @@ function AccountSettings() {
         <div className="account-inline">
           <input id="account-email" className="text-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
           <button type="button" className="btn btn-soft btn-small" disabled={busy !== null || !email.trim()} onClick={() => void run('email', async () => {
-            const result = await api.setAccountEmail(email.trim());
+            const result = await confirmWithPassword('save this email address', (password) => api.setAccountEmail(email.trim(), password));
+            if (!result) return;
             await refreshUser();
             notify(result.emailVerified ? 'Email saved.' : result.verificationSent ? 'Verification email sent.' : 'Email saved. Verification email could not be sent yet.', result.verificationSent || result.emailVerified ? 'success' : 'info');
           })}>Save email</button>
@@ -338,9 +341,14 @@ function AccountSettings() {
       </div>
 
       <div className="account-block">
-        <label htmlFor="current-password">Change password</label>
+        <label htmlFor="current-password">{user.hasPassword === false ? 'Set a password' : 'Change password'}</label>
+        {user.hasPassword === false && (
+          <p className="field-hint">You signed in with another provider, so this account has no password yet. Set one to confirm sensitive actions like changing your email or downloading your data.</p>
+        )}
         <div className="account-grid">
-          <input id="current-password" className="text-input" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Current password" autoComplete="current-password" />
+          {user.hasPassword !== false && (
+            <input id="current-password" className="text-input" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Current password" autoComplete="current-password" />
+          )}
           <input className="text-input" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password" autoComplete="new-password" aria-label="New password" />
         </div>
         <button type="button" className="btn btn-soft btn-small" disabled={busy !== null || newPassword.length < 8} onClick={() => void run('password', async () => {
@@ -348,15 +356,17 @@ function AccountSettings() {
           setCurrentPassword('');
           setNewPassword('');
           await loadSessions();
-          notify('Password changed. Other sessions were signed out.', 'success');
-        })}>Change password</button>
+          await refreshUser();
+          notify(user.hasPassword === false ? 'Password set. You can now confirm sensitive actions with it.' : 'Password changed. Other sessions were signed out.', 'success');
+        })}>{user.hasPassword === false ? 'Set password' : 'Change password'}</button>
       </div>
 
       <div className="account-block">
         <div className="account-block-head">
           <strong>Active sessions</strong>
           <button type="button" className="btn btn-soft btn-small" disabled={busy !== null || sessions.length <= 1} onClick={() => void run('sessions', async () => {
-            await api.revokeOtherSessions();
+            const result = await confirmWithPassword('sign out your other sessions', (password) => api.revokeOtherSessions(password));
+            if (!result) return;
             await loadSessions();
             notify('Other sessions signed out.', 'success');
           })}>Sign out others</button>
@@ -371,7 +381,8 @@ function AccountSettings() {
                 </span>
                 {!session.current && (
                   <button type="button" className="btn btn-soft btn-small" disabled={busy !== null} onClick={() => void run(session.id, async () => {
-                    await api.revokeSession(session.id);
+                    const result = await confirmWithPassword('revoke that session', (password) => api.revokeSession(session.id, password));
+                    if (!result) return;
                     await loadSessions();
                   })}>Revoke</button>
                 )}
@@ -385,7 +396,8 @@ function AccountSettings() {
         <strong>Your data</strong>
         <p className="field-hint">Download your profile, tasks, focus sessions, learning entries, room memberships and messages as JSON.</p>
         <button type="button" className="btn btn-soft btn-small" disabled={busy !== null} onClick={() => void run('export', async () => {
-          const blob = await api.exportAccount();
+          const blob = await confirmWithPassword('download your data', (password) => api.exportAccount(password));
+          if (!blob) return;
           const url = URL.createObjectURL(blob);
           const link = document.createElement('a');
           link.href = url;
@@ -410,6 +422,7 @@ function AccountSettings() {
       </div>
 
       {error && <p className="form-error" role="alert">{error}</p>}
+      {reauthDialog}
     </section>
   );
 }

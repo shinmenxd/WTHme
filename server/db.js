@@ -619,7 +619,12 @@ export function setUserRoleByUsername(username, role) {
 }
 
 export function suspendUser(userId, untilIso, reason = '') {
-  db.prepare('UPDATE users SET suspended_until = ?, suspended_reason = ? WHERE id = ?').run(
+  // Suspension must also kill the long-lived credentials: a tracker token
+  // would otherwise keep writing entries and the public share link would
+  // keep serving while the account itself is blocked.
+  db.prepare(
+    'UPDATE users SET suspended_until = ?, suspended_reason = ?, share_token = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
+  ).run(
     untilIso,
     reason || null,
     userId,
@@ -677,8 +682,10 @@ export function findPasswordResetUser(tokenHash, nowMs = Date.now()) {
 export function consumePasswordReset(tokenHash, passwordHash, nowMs = Date.now()) {
   const row = findPasswordResetUser(tokenHash, nowMs);
   if (!row) return null;
+  // A reset is the recovery path after a possible takeover, so credentials
+  // minted before it (tracker token, public share link) must not survive it.
   db.prepare(
-    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL WHERE id = ?',
+    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL, share_token = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
   ).run(passwordHash, row.id);
   return Number(row.id);
 }
@@ -1728,6 +1735,13 @@ export function revokeTrackerToken(userId) {
   db.prepare('UPDATE users SET tracker_token_hash = NULL WHERE id = ?').run(userId);
 }
 
+/** Kill both long-lived credentials (public share link + tracker token). */
+export function revokeShareAndTrackerTokens(userId) {
+  db.prepare(
+    'UPDATE users SET share_token = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
+  ).run(userId);
+}
+
 export function getUserByTrackerToken(token) {
   if (typeof token !== 'string' || token.length < 16) return null;
   return db.prepare(`${USER_SELECT} WHERE tracker_token_hash = ?`).get(sha256Hex(token)) ?? null;
@@ -1841,8 +1855,10 @@ export function recordTrackerEvent({ userId, activityId, source, name, startedAt
 export function getPublicShare(token, now = new Date()) {
   if (typeof token !== 'string' || token.length < 8) return null;
   const user = db
-    .prepare('SELECT id, username, display_name, avatar, timezone, created_at FROM users WHERE share_token = ?')
-    .get(token);
+    .prepare(
+      'SELECT id, username, display_name, avatar, timezone, created_at FROM users WHERE share_token = ? AND (suspended_until IS NULL OR suspended_until <= ?)',
+    )
+    .get(token, now.toISOString());
   if (!user) return null;
   const userId = Number(user.id);
   const tz = normalizeTimeZone(user.timezone) || DEFAULT_TIMEZONE;

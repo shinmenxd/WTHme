@@ -1,5 +1,6 @@
 // Email delivery abstraction. Modes:
-//   dev    - stores messages in memory and a file under DATA_DIR (default outside production)
+//   dev    - stores messages in memory and a file under DATA_DIR (local
+//            development/test only; never production or staging)
 //   resend - sends through the Resend HTTP API (RESEND_API_KEY, MAIL_FROM)
 //   smtp   - sends through SMTP (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_SECURE, MAIL_FROM)
 //   none   - production fallback: logs a warning without tokens and reports not delivered
@@ -9,9 +10,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export function createMailer(env = process.env, dataDir = './data') {
-  const isProduction = env.NODE_ENV === 'production';
+  // The dev outbox holds live reset/verify tokens, so it exists only in
+  // plainly-local environments. A staging deploy (NODE_ENV=staging, or any
+  // other non-development value) must not silently collect tokens just
+  // because it is not literally "production".
+  const isLocalEnv = !env.NODE_ENV || env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
   const requested = String(env.MAIL_PROVIDER || '').toLowerCase();
-  const mode = requested || (isProduction ? 'none' : 'dev');
+  const mode = requested === 'dev' && !isLocalEnv ? 'none' : requested || (isLocalEnv ? 'dev' : 'none');
   const from = env.MAIL_FROM || 'Wthme <no-reply@wthme.local>';
   const outbox = [];
   const outboxFile = path.join(dataDir, 'mail-outbox.json');
@@ -73,7 +78,7 @@ export function createMailer(env = process.env, dataDir = './data') {
   return {
     mode,
     from,
-    isDev: mode === 'dev' && !isProduction,
+    isDev: mode === 'dev' && isLocalEnv,
     async send(message) {
       const payload = {
         to: message.to,
@@ -81,7 +86,7 @@ export function createMailer(env = process.env, dataDir = './data') {
         text: message.text,
         html: message.html || undefined,
       };
-      if (mode === 'dev' && !isProduction) {
+      if (mode === 'dev' && isLocalEnv) {
         recordDev(payload);
         return { delivered: true, mode: 'dev' };
       }
@@ -98,7 +103,7 @@ export function createMailer(env = process.env, dataDir = './data') {
     },
     /** Test/dev only. Returns messages including tokens. Never available in production. */
     getDevOutbox() {
-      if (isProduction || mode !== 'dev') return [];
+      if (!isLocalEnv || mode !== 'dev') return [];
       return outbox;
     },
   };

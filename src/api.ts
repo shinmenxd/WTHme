@@ -25,11 +25,14 @@ import type {
 
 export class ApiError extends Error {
   status: number;
+  /** Machine-readable error code from the server, when it sends one. */
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -63,7 +66,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
         ? data.error
         : 'Something went wrong. Please try again.';
-    throw new ApiError(message, response.status);
+    const code =
+      data && typeof data === 'object' && 'code' in data && typeof data.code === 'string'
+        ? data.code
+        : undefined;
+    throw new ApiError(message, response.status, code);
   }
 
   return data as T;
@@ -115,10 +122,10 @@ export const api = {
       body: JSON.stringify({ token, password }),
     }),
 
-  setAccountEmail: (email: string) =>
+  setAccountEmail: (email: string, currentPassword: string) =>
     request<{ email: string; emailVerified: boolean; verificationSent: boolean }>('/api/account/email', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, currentPassword }),
     }),
 
   resendEmailVerification: () =>
@@ -135,13 +142,17 @@ export const api = {
 
   accountSessions: () => request<{ sessions: AccountSession[] }>('/api/account/sessions'),
 
-  revokeSession: (id: string) =>
+  revokeSession: (id: string, currentPassword: string) =>
     request<{ ok: true; signedOutCurrent: boolean }>(`/api/account/sessions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      body: JSON.stringify({ currentPassword }),
     }),
 
-  revokeOtherSessions: () =>
-    request<{ ok: true; revoked: number }>('/api/account/sessions/others', { method: 'DELETE' }),
+  revokeOtherSessions: (currentPassword: string) =>
+    request<{ ok: true; revoked: number }>('/api/account/sessions/others', {
+      method: 'DELETE',
+      body: JSON.stringify({ currentPassword }),
+    }),
 
   deleteAccount: (confirmation: string, password: string) =>
     request<{ ok: true }>('/api/account', {
@@ -341,17 +352,18 @@ export const api = {
 
   shareInfo: () => request<ShareInfo>('/api/share'),
 
-  enableShare: () =>
+  enableShare: (currentPassword: string) =>
     request<{ shareToken: string; trackerToken: string | null; trackerTokenSet: boolean }>(
       '/api/share',
-      { method: 'POST' },
+      { method: 'POST', body: JSON.stringify({ currentPassword }) },
     ),
 
   disableShare: () => request<{ ok: true }>('/api/share', { method: 'DELETE' }),
 
-  rotateTrackerToken: () =>
+  rotateTrackerToken: (currentPassword: string) =>
     request<{ trackerToken: string; trackerTokenSet: boolean }>('/api/tracker/token', {
       method: 'POST',
+      body: JSON.stringify({ currentPassword }),
     }),
 
   revokeTrackerToken: () =>
@@ -379,17 +391,24 @@ export const api = {
   publicShare: (token: string) =>
     request<PublicShareData>(`/api/public/share/${encodeURIComponent(token)}`),
 
-  exportAccount: async () => {
-    const response = await fetch('/api/account/export', { credentials: 'same-origin' });
+  exportAccount: async (currentPassword: string) => {
+    const response = await fetch('/api/account/export', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword }),
+    });
     if (!response.ok) {
       let message = 'Could not export your data.';
+      let code: string | undefined;
       try {
-        const data = (await response.json()) as { error?: string };
+        const data = (await response.json()) as { error?: string; code?: string };
         if (data.error) message = data.error;
+        code = data.code;
       } catch {
         // Keep the plain message above.
       }
-      throw new ApiError(message, response.status);
+      throw new ApiError(message, response.status, code);
     }
     return response.blob();
   },
