@@ -15,9 +15,9 @@ function codeFromMail(messages) {
   return match[1];
 }
 
-function makeOAuthOnly(dbPath, username, email) {
+async function makeOAuthOnly(dbPath, username, email) {
   const db = new DatabaseSync(dbPath);
-  db.prepare(
+  await db.prepare(
     "UPDATE users SET password_hash = '', password_set_at = NULL, email = ?, email_verified = 1, email_verified_at = ?, google_id = ? WHERE username = ?",
   ).run(email, Date.now(), `google-${username}`, username);
   db.close();
@@ -28,7 +28,7 @@ test('OAuth-only account: session alone cannot set first password or delete acco
   try {
     const alice = createClient(server.base);
     await alice.register('oauth_alice', 'Alice');
-    makeOAuthOnly(server.dbPath, 'oauth_alice', 'alice@example.com');
+    await makeOAuthOnly(server.dbPath, 'oauth_alice', 'alice@example.com');
     assert.equal((await alice.get('/api/auth/me')).data.user.hasPassword, false);
 
     // The original exploit: set a password with only the session.
@@ -62,7 +62,7 @@ test('OAuth-only account: session alone cannot set first password or delete acco
     // The code is single-use.
     const bob = createClient(server.base);
     await bob.register('oauth_bob', 'Bob');
-    makeOAuthOnly(server.dbPath, 'oauth_bob', 'bob@example.com');
+    await makeOAuthOnly(server.dbPath, 'oauth_bob', 'bob@example.com');
 
     const blockedDelete = await bob.del('/api/account', { confirmation: 'oauth_bob' });
     assert.equal(blockedDelete.status, 403);
@@ -128,7 +128,7 @@ test('OAuth link wipes a squatter password even after the verify link was clicke
   process.env.DATA_DIR = dataDir;
   try {
     const store = await import('../server/db.js');
-    const squatter = store.createUser({
+    const squatter = await store.createUser({
       username: 'squatter2',
       displayName: 'Squatter',
       passwordHash: 'salt:hash',
@@ -137,17 +137,17 @@ test('OAuth link wipes a squatter password even after the verify link was clicke
     });
     // Victim is tricked into verifying the squatter's claim.
     const tokenHash = crypto.createHash('sha256').update('verify-token').digest('hex');
-    store.setEmailWithVerificationToken(squatter.id, 'victim2@example.com', tokenHash, Date.now() + 60_000);
-    assert.ok(store.verifyEmailToken(tokenHash));
-    store.createSession('squatter-session', squatter.id, Date.now() + 60_000);
+    await store.setEmailWithVerificationToken(squatter.id, 'victim2@example.com', tokenHash, Date.now() + 60_000);
+    assert.ok(await store.verifyEmailToken(tokenHash));
+    await store.createSession('squatter-session', squatter.id, Date.now() + 60_000);
 
-    const linked = store.linkOAuth(squatter.id, 'google', 'google-victim2', 'victim2@example.com', null);
+    const linked = await store.linkOAuth(squatter.id, 'google', 'google-victim2', 'victim2@example.com', null);
     assert.equal(linked.email_verified, 1);
     assert.equal(linked.password_hash, '', 'pre-verification password must not survive the link');
-    assert.equal(store.getUserBySession('squatter-session'), undefined, 'squatter session must die');
+    assert.equal(await store.getUserBySession('squatter-session'), undefined, 'squatter session must die');
 
     // A password the owner sets after verification is theirs and stays.
-    const owner = store.createUser({
+    const owner = await store.createUser({
       username: 'real_owner',
       displayName: 'Owner',
       passwordHash: 'salt:hash',
@@ -155,10 +155,10 @@ test('OAuth link wipes a squatter password even after the verify link was clicke
       emailVerified: false,
     });
     const ownerTokenHash = crypto.createHash('sha256').update('owner-token').digest('hex');
-    store.setEmailWithVerificationToken(owner.id, 'owner@example.com', ownerTokenHash, Date.now() + 60_000);
-    assert.ok(store.verifyEmailToken(ownerTokenHash));
-    store.updatePasswordHash(owner.id, 'newsalt:newhash');
-    const ownerLinked = store.linkOAuth(owner.id, 'google', 'google-owner', 'owner@example.com', null);
+    await store.setEmailWithVerificationToken(owner.id, 'owner@example.com', ownerTokenHash, Date.now() + 60_000);
+    assert.ok(await store.verifyEmailToken(ownerTokenHash));
+    await store.updatePasswordHash(owner.id, 'newsalt:newhash');
+    const ownerLinked = await store.linkOAuth(owner.id, 'google', 'google-owner', 'owner@example.com', null);
     assert.equal(ownerLinked.password_hash, 'newsalt:newhash');
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });

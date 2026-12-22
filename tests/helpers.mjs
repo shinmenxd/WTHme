@@ -35,6 +35,7 @@ export async function startServer(extraEnv = {}) {
       TRUST_PROXY: '',
       APP_URL: '',
       DEV_MAIL_OUTBOX: '',
+      DATABASE_URL: process.env.TEST_DATABASE_URL || '',
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

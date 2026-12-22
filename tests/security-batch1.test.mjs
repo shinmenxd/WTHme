@@ -199,32 +199,32 @@ test('OAuth link invalidates a squatter password and email is unique', async () 
   process.env.DATA_DIR = dataDir;
   try {
     const store = await import('../server/db.js');
-    const squatter = store.createUser({
+    const squatter = await store.createUser({
       username: 'squatter',
       displayName: 'Squatter',
       passwordHash: 'salt:hash',
       email: 'victim@example.com',
       emailVerified: false,
     });
-    store.db.prepare("UPDATE users SET share_token = 'share', tracker_token_hash = 'tracker' WHERE id = ?").run(squatter.id);
-    store.createSession('session-hash', squatter.id, Date.now() + 60_000);
+    await store.db.prepare("UPDATE users SET share_token = 'share', tracker_token_hash = 'tracker' WHERE id = ?").run(squatter.id);
+    await store.createSession('session-hash', squatter.id, Date.now() + 60_000);
 
-    assert.throws(
-      () => store.createUser({
+    await assert.rejects(
+      async () => await store.createUser({
         username: 'second_claim',
         displayName: 'Second',
         passwordHash: 'salt:hash',
         email: 'VICTIM@example.com',
       }),
-      /UNIQUE constraint failed/,
+      /UNIQUE constraint failed|duplicate key|unique/i,
     );
 
-    const linked = store.linkOAuth(squatter.id, 'google', 'google-123', 'victim@example.com', null);
+    const linked = await store.linkOAuth(squatter.id, 'google', 'google-123', 'victim@example.com', null);
     assert.equal(linked.email_verified, 1);
     assert.equal(linked.password_hash, '');
     assert.equal(linked.share_token_hash, null);
     assert.equal(linked.tracker_token_hash, null);
-    assert.equal(store.getUserBySession('session-hash'), undefined);
+    assert.equal(await store.getUserBySession('session-hash'), undefined);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

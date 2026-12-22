@@ -19,6 +19,8 @@ services:
       - key: DATA_DIR
         value: /data
       # Fill these in the Render dashboard (do not commit secrets).
+      - key: DATABASE_URL
+        sync: false
       - key: APP_URL
         sync: false
       - key: ALLOWED_ORIGINS

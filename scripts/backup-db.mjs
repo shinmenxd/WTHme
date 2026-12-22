@@ -6,6 +6,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+if (process.env.DATABASE_URL) {
+  console.error('DATABASE_URL is set: the hosted database is Postgres. Use Neon backups/branches instead of the SQLite scripts.');
+  process.exit(1);
+}
+
+
 const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve('data');
 const source = path.join(dataDir, 'study.db');
 if (!fs.existsSync(source)) {

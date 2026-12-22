@@ -377,11 +377,11 @@ function cleanBaseUrl(req) {
   return `${req.protocol}://${req.get('host')}`;
 }
 
-function currentAuth(req) {
+async function currentAuth(req) {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (!token) return null;
   const tokenHash = sha256(token);
-  const row = store.getUserBySession(tokenHash);
+  const row = await store.getUserBySession(tokenHash);
   if (!row) return null;
   return {
     row,
@@ -392,11 +392,11 @@ function currentAuth(req) {
   };
 }
 
-function requireAuth(req, res, next) {
-  const auth = currentAuth(req);
+async function requireAuth(req, res, next) {
+  const auth = await currentAuth(req);
   if (!auth) return res.status(401).json({ error: 'Please sign in.' });
   if (auth.suspended) return res.status(403).json({ error: 'This account is suspended.' });
-  store.touchSession(auth.tokenHash);
+  await store.touchSession(auth.tokenHash);
   req.authRow = auth.row;
   req.tokenHash = auth.tokenHash;
   req.sessionId = auth.sessionId;
@@ -460,7 +460,7 @@ async function requireAccountConfirmation(req, res, purpose) {
   const supplied = typeof req.body?.confirmationCode === 'string' ? req.body.confirmationCode.trim().toUpperCase() : '';
   if (supplied) {
     if (tooMany(res, `confirm:${req.user.id}`, limiters.verifyAttempt, 'Too many tries. Please wait and try again.')) return false;
-    if (store.consumeAccountConfirmation(req.user.id, purpose, sha256(supplied))) return true;
+    if (await store.consumeAccountConfirmation(req.user.id, purpose, sha256(supplied))) return true;
     res.status(403).json({
       error: 'That confirmation code is not correct or has expired. Please try again.',
       code: 'confirmation_required',
@@ -483,7 +483,7 @@ async function sendAccountConfirmation(req, res, purpose) {
   }
   if (tooMany(res, `confirm-send:${req.user.id}`, limiters.accountConfirmation, 'Too many confirmation emails. Please wait and try again.')) return false;
   const code = crypto.randomBytes(6).toString('base64url').replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase().padEnd(8, 'X');
-  store.createAccountConfirmation(req.user.id, purpose, sha256(code), Date.now() + 15 * MINUTE);
+  await store.createAccountConfirmation(req.user.id, purpose, sha256(code), Date.now() + 15 * MINUTE);
   const sent = await sendMailSafe(
     {
       to: row.email,
@@ -507,7 +507,7 @@ async function sendAccountConfirmation(req, res, purpose) {
  * cleanupClient are defined with the realtime layer below; by the time any
  * request runs they are initialised.
  */
-function closeLiveClient(userId, { exceptTokenHash = null, onlyTokenHash = null, onlySessionId = null } = {}) {
+async function closeLiveClient(userId, { exceptTokenHash = null, onlyTokenHash = null, onlySessionId = null } = {}) {
   const client = clientsByUser.get(userId);
   if (!client) return false;
   if (exceptTokenHash && client.sessionTokenHash === exceptTokenHash) return false;
@@ -520,14 +520,14 @@ function closeLiveClient(userId, { exceptTokenHash = null, onlyTokenHash = null,
   } catch {
     // Already closed.
   }
-  cleanupClient(client);
+  await cleanupClient(client);
   return true;
 }
 
-function sessionTokenFor(res, userId, req) {
+async function sessionTokenFor(res, userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
-  store.createSession(sha256(token), userId, expiresAt, {
+  await store.createSession(sha256(token), userId, expiresAt, {
     userAgent: req?.headers?.['user-agent'] || '',
     ip: req?.ip || '',
   });
@@ -642,21 +642,21 @@ app.post('/api/auth/register', async (req, res) => {
   if (password.length < 8 || password.length > 128) {
     return res.status(400).json({ error: 'Password must be at least 8 characters.' });
   }
-  if (store.getUserByUsername(username)) {
+  if (await store.getUserByUsername(username)) {
     return res.status(409).json({ error: 'That username is already taken.' });
   }
-  if (email && store.getUserByEmail(email)) {
+  if (email && await store.getUserByEmail(email)) {
     return res.status(409).json({ error: 'That email is already used by another account.' });
   }
   // Rate-limit only real sign-up attempts: failed validation above must not
   // burn the shared campus-NAT budget for everyone behind one IP.
   if (tooMany(res, `register:${req.ip || 'unknown'}`, limiters.register, 'Too many sign-up tries. Please wait and try again.')) return;
 
-  const user = store.createUser({ username, displayName, passwordHash: await hashPassword(password), email, timezone });
+  const user = await store.createUser({ username, displayName, passwordHash: await hashPassword(password), email, timezone });
   let emailVerificationSent = false;
   if (email) {
     const { token, hash } = newEmailToken();
-    store.setEmailWithVerificationToken(user.id, email, hash, Date.now() + 24 * HOUR);
+    await store.setEmailWithVerificationToken(user.id, email, hash, Date.now() + 24 * HOUR);
     const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
     emailVerificationSent = await sendMailSafe(
       {
@@ -667,8 +667,8 @@ app.post('/api/auth/register', async (req, res) => {
       'verify-email',
     );
   }
-  sessionTokenFor(res, user.id, req);
-  broadcastPresence();
+  await sessionTokenFor(res, user.id, req);
+  await broadcastPresence();
   return res.status(201).json({ user: publicUser(user), emailVerificationSent });
 });
 
@@ -678,7 +678,7 @@ app.post('/api/auth/login', async (req, res) => {
   if (tooMany(res, `login:${req.ip || 'unknown'}:${username}`, limiters.login, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
   if (tooMany(res, `login-ip:${req.ip || 'unknown'}`, limiters.loginIp, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
   if (username && tooMany(res, `login-account:${username}`, limiters.loginAccount, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
-  const user = username ? store.getUserByUsername(username) : null;
+  const user = username ? await store.getUserByUsername(username) : null;
 
   // Always run one scrypt verify, even for unknown/password-less users,
   // so timing cannot be used to enumerate accounts.
@@ -689,17 +689,17 @@ app.post('/api/auth/login', async (req, res) => {
   if (store.isSuspended(user)) {
     return res.status(403).json({ error: 'This account is suspended. Contact the administrator.' });
   }
-  sessionTokenFor(res, user.id, req);
+  await sessionTokenFor(res, user.id, req);
   return res.json({ user: publicUser(user) });
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (token) {
     const tokenHash = sha256(token);
-    const auth = currentAuth(req);
-    store.deleteSession(tokenHash);
-    if (auth) closeLiveClient(auth.user.id, { onlyTokenHash: tokenHash });
+    const auth = await currentAuth(req);
+    await store.deleteSession(tokenHash);
+    if (auth) await closeLiveClient(auth.user.id, { onlyTokenHash: tokenHash });
   }
   clearSessionCookie(res);
   return res.json({ ok: true });
@@ -716,7 +716,7 @@ app.post('/api/account/email', requireAuth, async (req, res) => {
   if (!(await requireReauth(req, res))) return;
   const email = cleanEmail(req.body?.email);
   if (!email) return res.status(400).json({ error: 'Please enter a valid email address.' });
-  const existing = store.getUserByEmail(email);
+  const existing = await store.getUserByEmail(email);
   if (existing && Number(existing.id) !== req.user.id) {
     return res.status(409).json({ error: 'That email is already used by another account.' });
   }
@@ -725,7 +725,7 @@ app.post('/api/account/email', requireAuth, async (req, res) => {
   }
   const previousEmailRow = { ...req.authRow };
   const { token, hash } = newEmailToken();
-  store.setEmailWithVerificationToken(req.user.id, email, hash, Date.now() + 24 * HOUR);
+  await store.setEmailWithVerificationToken(req.user.id, email, hash, Date.now() + 24 * HOUR);
   const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
   const verificationSent = await sendMailSafe(
     {
@@ -747,11 +747,11 @@ app.post('/api/account/email', requireAuth, async (req, res) => {
 
 app.post('/api/account/email/resend', requireAuth, async (req, res) => {
   if (tooMany(res, `email:${req.user.id}`, limiters.emailChange, 'Too many email requests. Please wait and try again.')) return;
-  const row = store.getUserById(req.user.id);
+  const row = await store.getUserById(req.user.id);
   if (!row?.email) return res.status(400).json({ error: 'Add an email address first.' });
   if (row.email_verified) return res.json({ ok: true, alreadyVerified: true });
   const { token, hash } = newEmailToken();
-  store.setEmailWithVerificationToken(req.user.id, row.email, hash, Date.now() + 24 * HOUR);
+  await store.setEmailWithVerificationToken(req.user.id, row.email, hash, Date.now() + 24 * HOUR);
   const link = `${cleanBaseUrl(req)}/?verifyEmail=${encodeURIComponent(token)}`;
   const verificationSent = await sendMailSafe(
     {
@@ -764,11 +764,11 @@ app.post('/api/account/email/resend', requireAuth, async (req, res) => {
   return res.json({ ok: true, verificationSent });
 });
 
-app.post('/api/auth/verify-email', (req, res) => {
+app.post('/api/auth/verify-email', async (req, res) => {
   if (tooMany(res, `verify:${req.ip || 'unknown'}`, limiters.verifyAttempt, 'Too many tries. Please wait and try again.')) return;
   const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
   if (!token) return res.status(400).json({ error: 'This verification link is not valid.' });
-  const user = store.verifyEmailToken(sha256(token));
+  const user = await store.verifyEmailToken(sha256(token));
   if (!user) return res.status(400).json({ error: 'This verification link is invalid or has expired.' });
   return res.json({ ok: true });
 });
@@ -780,10 +780,10 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   const generic = { ok: true, message: 'If an account uses that email, a reset link has been sent.' };
   if (!email) return res.json(generic);
   if (!limiters.forgotTarget.check(`forgot:${email}`)) return res.json(generic);
-  const user = store.getUserByEmail(email);
+  const user = await store.getUserByEmail(email);
   if (user && user.email_verified) {
     const token = crypto.randomBytes(32).toString('base64url');
-    store.setPasswordResetToken(user.id, sha256(token), Date.now() + HOUR);
+    await store.setPasswordResetToken(user.id, sha256(token), Date.now() + HOUR);
     const link = `${cleanBaseUrl(req)}/reset-password?token=${encodeURIComponent(token)}`;
     await sendMailSafe(
       {
@@ -797,9 +797,9 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   return res.json(generic);
 });
 
-app.get('/api/auth/reset-password/:token', (req, res) => {
+app.get('/api/auth/reset-password/:token', async (req, res) => {
   const token = String(req.params.token || '');
-  if (token.length < 16 || !store.findPasswordResetUser(sha256(token))) {
+  if (token.length < 16 || !await store.findPasswordResetUser(sha256(token))) {
     return res.status(400).json({ valid: false, error: 'This reset link is invalid or has expired.' });
   }
   return res.json({ valid: true });
@@ -817,15 +817,15 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
   // Validate the token before paying for a password hash: garbage tokens
   // must cost a cheap lookup, not a scrypt run.
-  if (!store.findPasswordResetUser(sha256(token))) {
+  if (!await store.findPasswordResetUser(sha256(token))) {
     return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
   }
-  const userId = store.consumePasswordReset(sha256(token), await hashPassword(password));
+  const userId = await store.consumePasswordReset(sha256(token), await hashPassword(password));
   if (!userId) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
-  store.deleteAllUserSessions(userId);
-  closeLiveClient(userId);
+  await store.deleteAllUserSessions(userId);
+  await closeLiveClient(userId);
   await notifyAccountChange(
-    store.getUserById(userId),
+    await store.getUserById(userId),
     'Your Wthme password was reset',
     'Your Wthme password was just reset and all signed-in sessions were signed out.\n\nIf this was not you, reset your password again straight away.',
   );
@@ -860,9 +860,9 @@ app.post('/api/account/password', requireAuth, async (req, res) => {
     // satisfies every re-auth gate.
     return undefined;
   }
-  store.updatePasswordHash(req.user.id, await hashPassword(newPassword));
-  const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
-  closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
+  await store.updatePasswordHash(req.user.id, await hashPassword(newPassword));
+  const revoked = await store.deleteOtherSessions(req.user.id, req.tokenHash);
+  await closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
   await notifyAccountChange(
     req.authRow,
     'Your Wthme password was changed',
@@ -873,8 +873,8 @@ app.post('/api/account/password', requireAuth, async (req, res) => {
 
 /* ------------------------- sessions / devices ------------------------ */
 
-app.get('/api/account/sessions', requireAuth, (req, res) => {
-  const sessions = store.listSessions(req.user.id).map((session) => ({
+app.get('/api/account/sessions', requireAuth, async (req, res) => {
+  const sessions = (await store.listSessions(req.user.id)).map((session) => ({
     ...session,
     current: session.id === req.sessionId,
   }));
@@ -883,8 +883,8 @@ app.get('/api/account/sessions', requireAuth, (req, res) => {
 
 app.delete('/api/account/sessions/others', requireAuth, async (req, res) => {
   if (!(await requireReauth(req, res))) return;
-  const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
-  closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
+  const revoked = await store.deleteOtherSessions(req.user.id, req.tokenHash);
+  await closeLiveClient(req.user.id, { exceptTokenHash: req.tokenHash });
   return res.json({ ok: true, revoked });
 });
 
@@ -892,17 +892,17 @@ app.delete('/api/account/sessions/:id', requireAuth, async (req, res) => {
   // Signing out the current session is always allowed; revoking a different
   // session is a sensitive action and needs the current password.
   if (req.params.id !== req.sessionId && !(await requireReauth(req, res))) return;
-  const removed = store.deleteSessionByPublicId(req.user.id, String(req.params.id));
+  const removed = await store.deleteSessionByPublicId(req.user.id, String(req.params.id));
   if (!removed) return res.status(404).json({ error: 'Session not found.' });
-  closeLiveClient(req.user.id, { onlySessionId: String(req.params.id) });
+  await closeLiveClient(req.user.id, { onlySessionId: String(req.params.id) });
   if (req.params.id === req.sessionId) clearSessionCookie(res);
   return res.json({ ok: true, signedOutCurrent: req.params.id === req.sessionId });
 });
 
 app.delete('/api/account/sessions', requireAuth, async (req, res) => {
   if (!(await requireReauth(req, res))) return;
-  const revoked = store.deleteAllUserSessions(req.user.id);
-  closeLiveClient(req.user.id);
+  const revoked = await store.deleteAllUserSessions(req.user.id);
+  await closeLiveClient(req.user.id);
   clearSessionCookie(res);
   return res.json({ ok: true, revoked });
 });
@@ -911,7 +911,7 @@ app.delete('/api/account/sessions', requireAuth, async (req, res) => {
 
 async function exportAccount(req, res) {
   if (!(await requireReauth(req, res))) return;
-  const data = store.exportUserData(req.user.id);
+  const data = await store.exportUserData(req.user.id);
   if (!data) return res.status(404).json({ error: 'Account not found.' });
   // The owner's photo travels once in profile; per-message sender photos
   // become refs so a long history does not replicate data-URLs.
@@ -947,12 +947,12 @@ app.delete('/api/account', requireAuth, async (req, res) => {
     } catch {
       // Already closed.
     }
-    cleanupClient(client);
+    await cleanupClient(client);
   }
-  store.deleteUserAccount(userId);
+  await store.deleteUserAccount(userId);
   clearSessionCookie(res);
-  broadcastLobby();
-  broadcastPresence();
+  await broadcastLobby();
+  await broadcastPresence();
   return res.json({ ok: true });
 });
 
@@ -1097,7 +1097,7 @@ async function fetchDiscordProfile(code, redirectUri, config) {
   };
 }
 
-function uniqueUsername(hint) {
+async function uniqueUsername(hint) {
   let base = String(hint || '')
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
@@ -1107,7 +1107,7 @@ function uniqueUsername(hint) {
   base = base.slice(0, 16);
   let candidate = base;
   let counter = 1;
-  while (store.getUserByUsername(candidate)) {
+  while (await store.getUserByUsername(candidate)) {
     counter += 1;
     const suffix = String(counter);
     candidate = `${base.slice(0, 20 - suffix.length)}${suffix}`;
@@ -1115,12 +1115,12 @@ function uniqueUsername(hint) {
   return candidate;
 }
 
-function resolveOAuthUser(provider, profile) {
-  const linked = store.getUserByOAuth(provider, profile.providerId);
+async function resolveOAuthUser(provider, profile) {
+  const linked = await store.getUserByOAuth(provider, profile.providerId);
   if (linked) return linked;
 
   if (profile.email) {
-    const byEmail = store.getUserByEmail(profile.email);
+    const byEmail = await store.getUserByEmail(profile.email);
     if (byEmail) {
       const existingId =
         provider === 'google'
@@ -1135,12 +1135,12 @@ function resolveOAuthUser(provider, profile) {
       // unverified, removes the old password/sessions/tokens so a squatter
       // cannot keep access after the real owner signs in with the provider.
       const hadPassword = Boolean(byEmail.password_hash);
-      const linkedUser = store.linkOAuth(byEmail.id, provider, profile.providerId, profile.email, profile.avatar);
+      const linkedUser = await store.linkOAuth(byEmail.id, provider, profile.providerId, profile.email, profile.avatar);
       if (hadPassword && !linkedUser.password_hash) {
         // The pre-verification password was wiped (possible squat): its
         // sessions are already deleted, close any live socket too and
         // tell the verified owner what happened.
-        closeLiveClient(byEmail.id);
+        await closeLiveClient(byEmail.id);
         void notifyAccountChange(
           linkedUser,
           'Your Wthme account was secured',
@@ -1151,8 +1151,8 @@ function resolveOAuthUser(provider, profile) {
     }
   }
 
-  const username = uniqueUsername(profile.usernameHint);
-  return store.createOAuthUser({
+  const username = await uniqueUsername(profile.usernameHint);
+  return await store.createOAuthUser({
     username,
     displayName: cleanText(profile.name, 32) || username,
     email: profile.email,
@@ -1246,12 +1246,12 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
         : provider === 'github'
           ? await fetchGithubProfile(code, redirectUri, config)
           : await fetchDiscordProfile(code, redirectUri, config);
-    const user = resolveOAuthUser(provider, profile);
+    const user = await resolveOAuthUser(provider, profile);
     if (store.isSuspended(user)) {
       return oauthErrorRedirect(res, 'This account is suspended. Contact the administrator.');
     }
-    sessionTokenFor(res, user.id, req);
-    broadcastPresence();
+    await sessionTokenFor(res, user.id, req);
+    await broadcastPresence();
     return res.redirect('/');
   } catch (error) {
     logger.error('oauth.failed', { provider }, error);
@@ -1269,10 +1269,10 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
 // Serves an uploaded avatar once, cacheable, instead of replicating its
 // data-URL through every realtime payload. Sign-in required, like the
 // presence data that references it.
-app.get('/api/avatars/:userId', requireAuth, (req, res) => {
+app.get('/api/avatars/:userId', requireAuth, async (req, res) => {
   const userId = Number(req.params.userId);
   if (!Number.isInteger(userId) || userId < 1) return res.status(404).json({ error: 'Not found.' });
-  const row = store.getUserById(userId);
+  const row = await store.getUserById(userId);
   const avatar = row?.avatar;
   if (typeof avatar !== 'string' || !avatar.startsWith('data:image/')) {
     return res.status(404).json({ error: 'Not found.' });
@@ -1289,9 +1289,9 @@ app.get('/api/avatars/:userId', requireAuth, (req, res) => {
 
 /* ------------------------------ profile ------------------------------ */
 
-app.patch('/api/profile', requireAuth, (req, res) => {
+app.patch('/api/profile', requireAuth, async (req, res) => {
   if (tooMany(res, `profile:${req.user.id}`, limiters.profileUpdate, 'Too many profile updates. Please wait a moment.')) return;
-  const current = store.getUserById(req.user.id);
+  const current = await store.getUserById(req.user.id);
   if (!current) return res.status(401).json({ error: 'Please sign in.' });
 
   const username =
@@ -1334,7 +1334,7 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   }
   if (!displayName) return res.status(400).json({ error: 'Please enter your name.' });
 
-  const taken = store.getUserByUsername(username);
+  const taken = await store.getUserByUsername(username);
   if (taken && Number(taken.id) !== req.user.id) {
     return res.status(409).json({ error: 'That username is already taken.' });
   }
@@ -1343,11 +1343,11 @@ app.patch('/api/profile', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Send hideFromCompare as true or false.' });
   }
 
-  store.updateUserProfile(req.user.id, { username, displayName, avatar, timezone });
+  await store.updateUserProfile(req.user.id, { username, displayName, avatar, timezone });
   if (req.body?.hideFromCompare !== undefined) {
-    store.setUserPrivacy(req.user.id, { hideFromCompare: req.body.hideFromCompare });
+    await store.setUserPrivacy(req.user.id, { hideFromCompare: req.body.hideFromCompare });
   }
-  const updated = publicUser(store.getUserById(req.user.id));
+  const updated = publicUser(await store.getUserById(req.user.id));
   updateConnectedProfile(updated);
   return res.json({ user: updated });
 });
@@ -1357,7 +1357,7 @@ app.patch('/api/profile', requireAuth, (req, res) => {
  * sharing live activity with rooms, and timer sounds. Both tracking and
  * sharing stay off until the user explicitly allows them here.
  */
-app.patch('/api/account/privacy', requireAuth, (req, res) => {
+app.patch('/api/account/privacy', requireAuth, async (req, res) => {
   if (tooMany(res, `privacy:${req.user.id}`, limiters.privacyUpdate, 'Too many updates. Please wait a moment.')) return;
   const input = {};
   for (const field of ['autoTracking', 'shareActivity', 'soundsEnabled']) {
@@ -1371,45 +1371,45 @@ app.patch('/api/account/privacy', requireAuth, (req, res) => {
   if (Object.keys(input).length === 0) {
     return res.status(400).json({ error: 'Nothing to update.' });
   }
-  const updated = publicUser(store.setUserConsent(req.user.id, input));
+  const updated = publicUser(await store.setUserConsent(req.user.id, input));
   // Apply at once to the live connection: turning sharing off hides the
   // running watch from everyone else right away, detached watch included.
   const client = clientsByUser.get(req.user.id);
   if (client) client.shareActivity = updated.shareActivity === true;
   if (updated.shareActivity !== true) detachedStatusByUser.delete(req.user.id);
-  if (client?.roomId != null) broadcastRoomState(client.roomId);
-  broadcastLobby();
-  broadcastPresence();
+  if (client?.roomId != null) await broadcastRoomState(client.roomId);
+  await broadcastLobby();
+  await broadcastPresence();
   return res.json({ user: updated });
 });
 
 /* ----------------------------- dashboard ----------------------------- */
 
-app.get('/api/dashboard', requireAuth, (req, res) => {
-  res.json(store.getDashboard(req.user.id, new Date(), req.user.timezone));
+app.get('/api/dashboard', requireAuth, async (req, res) => {
+  res.json(await store.getDashboard(req.user.id, new Date(), req.user.timezone));
 });
 
-app.get('/api/stats/daily', requireAuth, (req, res) => {
+app.get('/api/stats/daily', requireAuth, async (req, res) => {
   const days = Number(req.query.days) || 7;
-  res.json(store.getDailyStats(req.user.id, days, new Date(), req.user.timezone));
+  res.json(await store.getDailyStats(req.user.id, days, new Date(), req.user.timezone));
 });
 
 /* ------------------------------- tasks ------------------------------- */
 
-app.get('/api/tasks', requireAuth, (req, res) => {
-  res.json({ tasks: store.listTasks(req.user.id) });
+app.get('/api/tasks', requireAuth, async (req, res) => {
+  res.json({ tasks: await store.listTasks(req.user.id) });
 });
 
-app.post('/api/tasks', requireAuth, (req, res) => {
+app.post('/api/tasks', requireAuth, async (req, res) => {
   const title = cleanText(req.body?.title, 120);
   if (!title) return res.status(400).json({ error: 'Please enter a task.' });
-  return res.status(201).json({ task: store.createTask(req.user.id, title) });
+  return res.status(201).json({ task: await store.createTask(req.user.id, title) });
 });
 
-app.patch('/api/tasks/:id', requireAuth, (req, res) => {
+app.patch('/api/tasks/:id', requireAuth, async (req, res) => {
   const taskId = Number(req.params.id);
   if (!Number.isInteger(taskId) || taskId < 1) return res.status(404).json({ error: 'Task not found.' });
-  const existing = store.getTask(req.user.id, taskId);
+  const existing = await store.getTask(req.user.id, taskId);
   if (!existing) return res.status(404).json({ error: 'Task not found.' });
 
   const wantsDone = req.body?.done !== undefined;
@@ -1423,25 +1423,25 @@ app.patch('/api/tasks/:id', requireAuth, (req, res) => {
   if (wantsTitle) {
     const title = cleanText(req.body.title, 120);
     if (!title) return res.status(400).json({ error: 'Please enter a task.' });
-    store.updateTaskTitle(req.user.id, taskId, title);
+    await store.updateTaskTitle(req.user.id, taskId, title);
   }
 
   const task = wantsDone
-    ? store.setTaskDone(req.user.id, taskId, req.body.done, new Date(), req.user.timezone)
-    : store.getTask(req.user.id, taskId);
-  return res.json({ task, dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone) });
+    ? await store.setTaskDone(req.user.id, taskId, req.body.done, new Date(), req.user.timezone)
+    : await store.getTask(req.user.id, taskId);
+  return res.json({ task, dashboard: await store.getDashboard(req.user.id, new Date(), req.user.timezone) });
 });
 
-app.delete('/api/tasks/:id', requireAuth, (req, res) => {
+app.delete('/api/tasks/:id', requireAuth, async (req, res) => {
   const taskId = Number(req.params.id);
-  const removed = Number.isInteger(taskId) ? store.removeTask(req.user.id, taskId) : false;
+  const removed = Number.isInteger(taskId) ? await store.removeTask(req.user.id, taskId) : false;
   if (!removed) return res.status(404).json({ error: 'Task not found.' });
-  return res.json({ ok: true, dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone) });
+  return res.json({ ok: true, dashboard: await store.getDashboard(req.user.id, new Date(), req.user.timezone) });
 });
 
 /* --------------------------- focus sessions -------------------------- */
 
-app.post('/api/sessions', requireAuth, (req, res) => {
+app.post('/api/sessions', requireAuth, async (req, res) => {
   if (tooMany(res, `session:${req.user.id}`, limiters.sessionCreate, 'Too many sessions logged. Please wait and try again.')) return;
   let seconds;
   if (req.body?.durationSeconds != null) {
@@ -1459,29 +1459,29 @@ app.post('/api/sessions', requireAuth, (req, res) => {
   let taskId = null;
   if (req.body?.taskId != null) {
     const candidate = Number(req.body.taskId);
-    const task = Number.isInteger(candidate) ? store.getTask(req.user.id, candidate) : null;
+    const task = Number.isInteger(candidate) ? await store.getTask(req.user.id, candidate) : null;
     if (task) taskId = task.id;
   }
 
   const rawKey = req.body?.idempotencyKey;
   const idemKey =
     typeof rawKey === 'string' && /^[A-Za-z0-9:_-]{8,128}$/.test(rawKey) ? rawKey : null;
-  const session = store.logFocusSession(req.user.id, taskId, seconds, new Date(), {
+  const session = await store.logFocusSession(req.user.id, taskId, seconds, new Date(), {
     timeZone: req.user.timezone,
     idemKey,
   });
   return res.status(session.inserted === false ? 200 : 201).json({
     session,
-    dashboard: store.getDashboard(req.user.id, new Date(), req.user.timezone),
+    dashboard: await store.getDashboard(req.user.id, new Date(), req.user.timezone),
   });
 });
 
 /* ----------------------------- leaderboard --------------------------- */
 
-app.get('/api/leaderboard', requireAuth, (req, res) => {
+app.get('/api/leaderboard', requireAuth, async (req, res) => {
   const requested = String(req.query.range ?? 'week');
   const range = ['today', 'week', 'all'].includes(requested) ? requested : 'week';
-  const board = store.getLeaderboard(range, new Date(), {
+  const board = await store.getLeaderboard(range, new Date(), {
     limit: req.query.limit,
     offset: req.query.offset,
     viewerId: req.user.id,
@@ -1507,8 +1507,8 @@ function notifyFriendsUpdate(...userIds) {
   }
 }
 
-app.get('/api/friends', requireAuth, (req, res) => {
-  const data = store.listFriends(req.user.id);
+app.get('/api/friends', requireAuth, async (req, res) => {
+  const data = await store.listFriends(req.user.id);
   res.json({
     friends: data.friends.map(withAvatarRef),
     incoming: data.incoming.map(withAvatarRef),
@@ -1516,9 +1516,9 @@ app.get('/api/friends', requireAuth, (req, res) => {
   });
 });
 
-app.post('/api/friends/request', requireAuth, (req, res) => {
+app.post('/api/friends/request', requireAuth, async (req, res) => {
   if (tooMany(res, `friend-request:${req.user.id}`, limiters.friendRequest, 'Too many friend requests. Please wait and try again.')) return;
-  const result = store.sendFriendRequest(req.user.id, req.body?.username);
+  const result = await store.sendFriendRequest(req.user.id, req.body?.username);
   if (result.error) return res.status(result.status || 400).json({ error: result.error });
   notifyFriendsUpdate(req.user.id, result.targetId);
   return res.json({
@@ -1528,24 +1528,24 @@ app.post('/api/friends/request', requireAuth, (req, res) => {
   });
 });
 
-app.post('/api/friends/respond', requireAuth, (req, res) => {
+app.post('/api/friends/respond', requireAuth, async (req, res) => {
   const requesterId = Number(req.body?.userId);
   const accept = Boolean(req.body?.accept);
   if (!Number.isInteger(requesterId) || requesterId < 1) {
     return res.status(400).json({ error: 'Choose a valid friend request.' });
   }
-  const updated = store.respondFriendRequest(req.user.id, requesterId, accept);
+  const updated = await store.respondFriendRequest(req.user.id, requesterId, accept);
   if (!updated) return res.status(404).json({ error: 'Friend request not found.' });
   notifyFriendsUpdate(req.user.id, requesterId);
   return res.json({ ok: true, accepted: accept });
 });
 
-app.delete('/api/friends/:userId', requireAuth, (req, res) => {
+app.delete('/api/friends/:userId', requireAuth, async (req, res) => {
   const otherId = Number(req.params.userId);
   if (!Number.isInteger(otherId) || otherId < 1) {
     return res.status(400).json({ error: 'Choose a person to remove.' });
   }
-  const removed = store.removeFriend(req.user.id, otherId);
+  const removed = await store.removeFriend(req.user.id, otherId);
   if (!removed) return res.status(404).json({ error: 'Friend not found.' });
   notifyFriendsUpdate(req.user.id, otherId);
   return res.json({ ok: true });
@@ -1553,37 +1553,37 @@ app.delete('/api/friends/:userId', requireAuth, (req, res) => {
 
 /* ----------------------- blocks, reports, moderation ----------------- */
 
-app.get('/api/blocks', requireAuth, (req, res) => {
-  res.json({ blocked: store.listBlockedUsers(req.user.id).map(withAvatarRef) });
+app.get('/api/blocks', requireAuth, async (req, res) => {
+  res.json({ blocked: (await store.listBlockedUsers(req.user.id)).map(withAvatarRef) });
 });
 
-app.post('/api/blocks', requireAuth, (req, res) => {
+app.post('/api/blocks', requireAuth, async (req, res) => {
   const targetId = Number(req.body?.userId);
   if (!Number.isInteger(targetId) || targetId < 1 || targetId === req.user.id) {
     return res.status(400).json({ error: 'Choose a person to block.' });
   }
-  if (!store.getUserById(targetId)) return res.status(404).json({ error: 'That person no longer has an account.' });
-  store.blockUser(req.user.id, targetId);
-  endDmCallBetween(req.user.id, targetId);
+  if (!await store.getUserById(targetId)) return res.status(404).json({ error: 'That person no longer has an account.' });
+  await store.blockUser(req.user.id, targetId);
+  await endDmCallBetween(req.user.id, targetId);
   severRoomVoiceBetween(req.user.id, targetId);
-  broadcastPresence();
-  broadcastLobby();
+  await broadcastPresence();
+  await broadcastLobby();
   const client = clientsByUser.get(req.user.id);
-  if (client?.roomId != null) broadcastRoomState(client.roomId);
+  if (client?.roomId != null) await broadcastRoomState(client.roomId);
   return res.json({ ok: true });
 });
 
-app.delete('/api/blocks/:userId', requireAuth, (req, res) => {
+app.delete('/api/blocks/:userId', requireAuth, async (req, res) => {
   const targetId = Number(req.params.userId);
   if (!Number.isInteger(targetId)) return res.status(400).json({ error: 'Choose a person to unblock.' });
-  store.unblockUser(req.user.id, targetId);
-  broadcastPresence();
+  await store.unblockUser(req.user.id, targetId);
+  await broadcastPresence();
   return res.json({ ok: true });
 });
 
 const REPORT_REASONS = ['spam', 'harassment', 'abuse', 'inappropriate', 'impersonation', 'other'];
 
-app.post('/api/reports', requireAuth, (req, res) => {
+app.post('/api/reports', requireAuth, async (req, res) => {
   if (tooMany(res, `report:${req.user.id}`, limiters.report, 'Too many reports. Please wait and try again.')) return;
   const targetType = String(req.body?.targetType || '');
   if (!['user', 'message', 'room'].includes(targetType)) {
@@ -1599,18 +1599,18 @@ app.post('/api/reports', requireAuth, (req, res) => {
 
   if (targetType === 'user') {
     const id = Number(rawId);
-    if (!Number.isInteger(id) || id === req.user.id || !store.getUserById(id)) {
+    if (!Number.isInteger(id) || id === req.user.id || !await store.getUserById(id)) {
       return res.status(404).json({ error: 'That person was not found.' });
     }
     targetId = String(id);
   } else if (targetType === 'message') {
     const id = Number(rawId);
-    const message = Number.isInteger(id) ? store.getMessage(id) : null;
+    const message = Number.isInteger(id) ? await store.getMessage(id) : null;
     if (!message) return res.status(404).json({ error: 'That message was not found.' });
     // Reporter must be able to see the message: room member, or DM participant.
     let allowed = false;
     if (message.roomId != null) {
-      const membership = store.getMembership(message.roomId, req.user.id);
+      const membership = await store.getMembership(message.roomId, req.user.id);
       allowed = Boolean(membership && !membership.banned);
     } else if (message.recipientId != null) {
       allowed = message.senderId === req.user.id || message.recipientId === req.user.id;
@@ -1619,13 +1619,13 @@ app.post('/api/reports', requireAuth, (req, res) => {
     targetId = String(id);
   } else {
     const id = Number(rawId);
-    if (!Number.isInteger(id) || !store.getRoomForUser(id, req.user.id)) {
+    if (!Number.isInteger(id) || !await store.getRoomForUser(id, req.user.id)) {
       return res.status(404).json({ error: 'That room was not found.' });
     }
     targetId = String(id);
   }
 
-  const report = store.createReport({
+  const report = await store.createReport({
     reporterId: req.user.id,
     targetType,
     targetId,
@@ -1635,20 +1635,20 @@ app.post('/api/reports', requireAuth, (req, res) => {
   return res.status(201).json({ ok: true, reportId: report.id });
 });
 
-app.get('/api/admin/reports', requireAuth, requireAdmin, (req, res) => {
+app.get('/api/admin/reports', requireAuth, requireAdmin, async (req, res) => {
   const status = ['open', 'actioned', 'dismissed'].includes(String(req.query.status))
     ? String(req.query.status)
     : null;
-  res.json({ reports: store.listReports({ status }) });
+  res.json({ reports: await store.listReports({ status }) });
 });
 
-function deriveReportTarget(report, body) {
+async function deriveReportTarget(report, body) {
   if (report.targetType === 'user') {
     const id = Number(report.targetId);
     return { userId: Number.isInteger(id) ? id : null, roomId: null, message: null };
   }
   if (report.targetType === 'message') {
-    const message = store.getMessage(Number(report.targetId));
+    const message = await store.getMessage(Number(report.targetId));
     return {
       userId: message ? message.senderId : null,
       roomId: message?.roomId ?? null,
@@ -1662,8 +1662,8 @@ function deriveReportTarget(report, body) {
   return { userId: null, roomId: Number(report.targetId) || null, message: null };
 }
 
-function kickClientFromRoom(roomId, userId, reason) {
-  closeTimerSegment(roomId, userId);
+async function kickClientFromRoom(roomId, userId, reason) {
+  await closeTimerSegment(roomId, userId);
   const client = clientsByUser.get(userId);
   if (!client || client.roomId !== roomId) return;
   const presence = roomPresence.get(roomId);
@@ -1671,13 +1671,13 @@ function kickClientFromRoom(roomId, userId, reason) {
   client.roomId = null;
   if (presence) presence.delete(userId);
   send(client.ws, { type: 'room.removed', roomId, reason });
-  broadcastRoomState(roomId);
-  broadcastLobby();
+  await broadcastRoomState(roomId);
+  await broadcastLobby();
   broadcastCalls();
 }
 
-function disconnectUser(userId, code, reason) {
-  store.deleteAllUserSessions(userId);
+async function disconnectUser(userId, code, reason) {
+  await store.deleteAllUserSessions(userId);
   const client = clientsByUser.get(userId);
   if (!client) return;
   try {
@@ -1685,16 +1685,16 @@ function disconnectUser(userId, code, reason) {
   } catch {
     // Already closed.
   }
-  cleanupClient(client);
+  await cleanupClient(client);
 }
 
-app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
+app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, async (req, res) => {
   const reportId = Number(req.params.id);
-  const report = Number.isInteger(reportId) ? store.getReport(reportId) : null;
+  const report = Number.isInteger(reportId) ? await store.getReport(reportId) : null;
   if (!report) return res.status(404).json({ error: 'Report not found.' });
   const action = String(req.body?.action || '');
   const notes = cleanText(req.body?.notes, 300);
-  const target = deriveReportTarget(report, req.body);
+  const target = await deriveReportTarget(report, req.body);
   let status = 'actioned';
   let resolution = notes || action;
 
@@ -1708,7 +1708,7 @@ app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
       if (report.targetType !== 'message' || !target.message) {
         return res.status(400).json({ error: 'This report is not about a message.' });
       }
-      store.softDeleteMessage(target.message.id, req.user.id);
+      await store.softDeleteMessage(target.message.id, req.user.id);
       resolution = notes || 'Message removed';
       break;
     }
@@ -1716,8 +1716,8 @@ app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
       if (!target.userId) return res.status(400).json({ error: 'No user is attached to this report.' });
       const days = Math.min(365, Math.max(1, Number(req.body?.days) || 7));
       const until = new Date(Date.now() + days * 24 * HOUR).toISOString();
-      store.suspendUser(target.userId, until, notes || `Report #${report.id}`);
-      disconnectUser(target.userId, 4003, 'Account suspended');
+      await store.suspendUser(target.userId, until, notes || `Report #${report.id}`);
+      await disconnectUser(target.userId, 4003, 'Account suspended');
       resolution = notes || `Suspended for ${days} days`;
       break;
     }
@@ -1727,8 +1727,8 @@ app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
       if (!Number.isInteger(roomId) || !Number.isInteger(userId)) {
         return res.status(400).json({ error: 'Choose a room and a user to ban.' });
       }
-      store.banRoomMember(roomId, userId, req.user.id, notes || `Report #${report.id}`);
-      kickClientFromRoom(roomId, userId, 'You are banned from this room.');
+      await store.banRoomMember(roomId, userId, req.user.id, notes || `Report #${report.id}`);
+      await kickClientFromRoom(roomId, userId, 'You are banned from this room.');
       resolution = notes || 'Banned from room';
       break;
     }
@@ -1738,8 +1738,8 @@ app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
       if (!Number.isInteger(roomId) || !Number.isInteger(userId)) {
         return res.status(400).json({ error: 'Choose a room and a user to remove.' });
       }
-      store.removeRoomMember(roomId, userId);
-      kickClientFromRoom(roomId, userId, 'You were removed from this room.');
+      await store.removeRoomMember(roomId, userId);
+      await kickClientFromRoom(roomId, userId, 'You were removed from this room.');
       resolution = notes || 'Removed from room';
       break;
     }
@@ -1750,49 +1750,49 @@ app.patch('/api/admin/reports/:id', requireAuth, requireAdmin, (req, res) => {
       return res.status(400).json({ error: 'Choose a moderation action.' });
   }
 
-  const updated = store.updateReport(report.id, {
+  const updated = await store.updateReport(report.id, {
     status,
     reviewedBy: req.user.id,
     resolution,
   });
-  store.addModerationLog({
+  await store.addModerationLog({
     adminId: req.user.id,
     action,
     targetType: report.targetType,
     targetId: report.targetId,
     notes: resolution,
   });
-  broadcastPresence();
-  broadcastLobby();
+  await broadcastPresence();
+  await broadcastLobby();
   return res.json({ report: updated });
 });
 
-app.post('/api/admin/users/:id/suspend', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/admin/users/:id/suspend', requireAuth, requireAdmin, async (req, res) => {
   const userId = Number(req.params.id);
-  const target = Number.isInteger(userId) ? store.getUserById(userId) : null;
+  const target = Number.isInteger(userId) ? await store.getUserById(userId) : null;
   if (!target) return res.status(404).json({ error: 'User not found.' });
   if (target.role === 'admin') return res.status(400).json({ error: 'Admins cannot be suspended.' });
   const days = Math.min(365, Math.max(1, Number(req.body?.days) || 7));
   const until = new Date(Date.now() + days * 24 * HOUR).toISOString();
   const reason = cleanText(req.body?.reason, 300) || 'Moderation action';
-  store.suspendUser(userId, until, reason);
-  disconnectUser(userId, 4003, 'Account suspended');
-  store.addModerationLog({ adminId: req.user.id, action: 'suspend_user', targetType: 'user', targetId: userId, notes: reason });
+  await store.suspendUser(userId, until, reason);
+  await disconnectUser(userId, 4003, 'Account suspended');
+  await store.addModerationLog({ adminId: req.user.id, action: 'suspend_user', targetType: 'user', targetId: userId, notes: reason });
   return res.json({ ok: true, suspendedUntil: until });
 });
 
-app.post('/api/admin/users/:id/unsuspend', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/admin/users/:id/unsuspend', requireAuth, requireAdmin, async (req, res) => {
   const userId = Number(req.params.id);
-  const target = Number.isInteger(userId) ? store.getUserById(userId) : null;
+  const target = Number.isInteger(userId) ? await store.getUserById(userId) : null;
   if (!target) return res.status(404).json({ error: 'User not found.' });
-  store.unsuspendUser(userId);
-  store.addModerationLog({ adminId: req.user.id, action: 'unsuspend_user', targetType: 'user', targetId: userId, notes: '' });
+  await store.unsuspendUser(userId);
+  await store.addModerationLog({ adminId: req.user.id, action: 'unsuspend_user', targetType: 'user', targetId: userId, notes: '' });
   return res.json({ ok: true });
 });
 
 /* ------------------------------- chat -------------------------------- */
 
-app.get('/api/chat/messages', requireAuth, (req, res) => {
+app.get('/api/chat/messages', requireAuth, async (req, res) => {
   const withParam = String(req.query.with ?? '');
   if (!withParam || withParam === 'group') {
     return res.status(400).json({ error: 'Group chat is now room chat. Open a room to read its messages.' });
@@ -1804,24 +1804,24 @@ app.get('/api/chat/messages', requireAuth, (req, res) => {
   if (recipientId === req.user.id) {
     return res.status(400).json({ error: 'Choose a friend to message.' });
   }
-  if (!store.getUserById(recipientId)) {
+  if (!await store.getUserById(recipientId)) {
     return res.status(404).json({ error: 'That person no longer has an account.' });
   }
-  if (store.isBlockedBetween(req.user.id, recipientId)) {
+  if (await store.isBlockedBetween(req.user.id, recipientId)) {
     return res.status(403).json({ error: 'You cannot message this person.' });
   }
-  return res.json(pageWithAvatarRefs(store.listDmMessages(req.user.id, recipientId, req.query.limit, req.query.beforeId)));
+  return res.json(pageWithAvatarRefs(await store.listDmMessages(req.user.id, recipientId, req.query.limit, req.query.beforeId)));
 });
 
 /* ------------------------------- rooms ------------------------------- */
 
-function roomForMember(roomId, userId, res, { allowPublicNonMember = false } = {}) {
-  const room = store.getRoomForUser(roomId, userId);
+async function roomForMember(roomId, userId, res, { allowPublicNonMember = false } = {}) {
+  const room = await store.getRoomForUser(roomId, userId);
   if (!room) {
     res.status(404).json({ error: 'Room not found.' });
     return null;
   }
-  const membership = store.getMembership(roomId, userId);
+  const membership = await store.getMembership(roomId, userId);
   const active = membership && !membership.banned;
   if (!active && !(allowPublicNonMember && room.visibility === 'public')) {
     res.status(403).json({ error: 'Join this room first.' });
@@ -1830,38 +1830,38 @@ function roomForMember(roomId, userId, res, { allowPublicNonMember = false } = {
   return { room, membership: active ? membership : null };
 }
 
-app.get('/api/rooms', requireAuth, (req, res) => {
-  res.json({ rooms: store.listRoomsForUser(req.user.id) });
+app.get('/api/rooms', requireAuth, async (req, res) => {
+  res.json({ rooms: await store.listRoomsForUser(req.user.id) });
 });
 
-app.post('/api/rooms', requireAuth, (req, res) => {
+app.post('/api/rooms', requireAuth, async (req, res) => {
   if (tooMany(res, `room:${req.user.id}`, limiters.roomCreate, 'Too many rooms created. Please wait and try again.')) return;
   const name = cleanText(req.body?.name, 40);
   if (!name) return res.status(400).json({ error: 'Please enter a room name.' });
   const visibility = req.body?.visibility === 'private' ? 'private' : 'public';
-  const room = store.createRoom(name, req.user.id, visibility);
-  broadcastLobby();
-  return res.status(201).json({ room: store.getRoomForUser(room.id, req.user.id) });
+  const room = await store.createRoom(name, req.user.id, visibility);
+  await broadcastLobby();
+  return res.status(201).json({ room: await store.getRoomForUser(room.id, req.user.id) });
 });
 
-app.get('/api/rooms/:id', requireAuth, (req, res) => {
+app.get('/api/rooms/:id', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
-  const access = roomForMember(roomId, req.user.id, res, { allowPublicNonMember: true });
+  const access = await roomForMember(roomId, req.user.id, res, { allowPublicNonMember: true });
   if (!access) return;
   const { room, membership } = access;
   const payload = { ...room, role: membership?.role ?? null, isMember: Boolean(membership) };
   if (membership) {
     const includeBanned = membership.role === 'owner' || membership.role === 'moderator';
-    payload.members = store.listRoomMembers(roomId, { includeBanned }).map(withAvatarRef);
+    payload.members = (await store.listRoomMembers(roomId, { includeBanned })).map(withAvatarRef);
   }
   return res.json({ room: payload });
 });
 
-app.patch('/api/rooms/:id', requireAuth, (req, res) => {
+app.patch('/api/rooms/:id', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (!['owner', 'moderator'].includes(access.membership.role)) {
     return res.status(403).json({ error: 'Only the room owner or a moderator can change room settings.' });
@@ -1886,16 +1886,16 @@ app.patch('/api/rooms/:id', requireAuth, (req, res) => {
     updates.visibility = req.body.visibility;
   }
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update.' });
-  const updated = store.updateRoom(roomId, updates);
-  broadcastRoomState(roomId);
-  broadcastLobby();
+  const updated = await store.updateRoom(roomId, updates);
+  await broadcastRoomState(roomId);
+  await broadcastLobby();
   return res.json({ room: { ...updated, role: access.membership.role } });
 });
 
-app.delete('/api/rooms/:id', requireAuth, (req, res) => {
+app.delete('/api/rooms/:id', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (access.membership.role !== 'owner') {
     return res.status(403).json({ error: 'Only the room owner can delete this room.' });
@@ -1909,56 +1909,56 @@ app.delete('/api/rooms/:id', requireAuth, (req, res) => {
     }
     roomPresence.delete(roomId);
   }
-  store.deleteRoom(roomId);
-  broadcastLobby();
+  await store.deleteRoom(roomId);
+  await broadcastLobby();
   broadcastCalls();
   return res.json({ ok: true });
 });
 
-app.post('/api/rooms/:id/join', requireAuth, (req, res) => {
+app.post('/api/rooms/:id/join', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
-  const room = Number.isInteger(roomId) ? store.getRoom(roomId) : null;
+  const room = Number.isInteger(roomId) ? await store.getRoom(roomId) : null;
   if (!room) return res.status(404).json({ error: 'Room not found.' });
   if (room.visibility !== 'public') {
     return res.status(403).json({ error: 'This room is private. Use an invite link to join.' });
   }
-  const result = store.joinRoom(roomId, req.user.id);
+  const result = await store.joinRoom(roomId, req.user.id);
   if (result.error === 'banned') return res.status(403).json({ error: 'You are banned from this room.' });
   if (result.joined) {
-    broadcastLobby();
-    broadcastPresence();
+    await broadcastLobby();
+    await broadcastPresence();
   }
-  return res.json({ room: store.getRoomForUser(roomId, req.user.id), joined: result.joined });
+  return res.json({ room: await store.getRoomForUser(roomId, req.user.id), joined: result.joined });
 });
 
-app.post('/api/rooms/:id/leave', requireAuth, (req, res) => {
+app.post('/api/rooms/:id/leave', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
-  const result = store.leaveRoom(roomId, req.user.id);
+  const result = await store.leaveRoom(roomId, req.user.id);
   if (result.error === 'owner') {
     return res.status(400).json({ error: 'Transfer ownership or delete the room before leaving.' });
   }
   if (!result.removed) return res.status(404).json({ error: 'You are not a member of this room.' });
   const client = clientsByUser.get(req.user.id);
-  if (client && client.roomId === roomId) removeFromRoom(client);
-  broadcastLobby();
-  broadcastPresence();
+  if (client && client.roomId === roomId) await removeFromRoom(client);
+  await broadcastLobby();
+  await broadcastPresence();
   return res.json({ ok: true });
 });
 
-app.get('/api/rooms/:id/members', requireAuth, (req, res) => {
+app.get('/api/rooms/:id/members', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   const includeBanned = ['owner', 'moderator'].includes(access.membership.role);
-  return res.json({ members: store.listRoomMembers(roomId, { includeBanned }).map(withAvatarRef) });
+  return res.json({ members: (await store.listRoomMembers(roomId, { includeBanned })).map(withAvatarRef) });
 });
 
-app.patch('/api/rooms/:id/members/:userId', requireAuth, (req, res) => {
+app.patch('/api/rooms/:id/members/:userId', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   const targetId = Number(req.params.userId);
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (access.membership.role !== 'owner') {
     return res.status(403).json({ error: 'Only the room owner can change member roles.' });
@@ -1967,48 +1967,48 @@ app.patch('/api/rooms/:id/members/:userId', requireAuth, (req, res) => {
   if (!['moderator', 'member'].includes(role)) {
     return res.status(400).json({ error: 'Role must be moderator or member.' });
   }
-  const updated = store.setMemberRole(roomId, targetId, role);
+  const updated = await store.setMemberRole(roomId, targetId, role);
   if (!updated) return res.status(400).json({ error: 'That member cannot be changed.' });
-  broadcastRoomState(roomId);
+  await broadcastRoomState(roomId);
   return res.json({ membership: updated });
 });
 
-app.delete('/api/rooms/:id/members/:userId', requireAuth, (req, res) => {
+app.delete('/api/rooms/:id/members/:userId', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   const targetId = Number(req.params.userId);
   if (!Number.isInteger(targetId)) return res.status(404).json({ error: 'Member not found.' });
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   const actorRole = access.membership.role;
   if (!['owner', 'moderator'].includes(actorRole)) {
     return res.status(403).json({ error: 'Only the room owner or a moderator can remove members.' });
   }
-  const target = store.getMembership(roomId, targetId);
+  const target = await store.getMembership(roomId, targetId);
   if (!target || target.banned) return res.status(404).json({ error: 'That member was not found.' });
   if (target.role === 'owner') return res.status(403).json({ error: 'The room owner cannot be removed.' });
   if (actorRole === 'moderator' && target.role !== 'member') {
     return res.status(403).json({ error: 'A moderator can only remove regular members.' });
   }
-  store.removeRoomMember(roomId, targetId);
-  kickClientFromRoom(roomId, targetId, 'You were removed from this room.');
-  broadcastRoomState(roomId);
-  broadcastLobby();
+  await store.removeRoomMember(roomId, targetId);
+  await kickClientFromRoom(roomId, targetId, 'You were removed from this room.');
+  await broadcastRoomState(roomId);
+  await broadcastLobby();
   return res.json({ ok: true });
 });
 
-app.post('/api/rooms/:id/members/:userId/ban', requireAuth, (req, res) => {
+app.post('/api/rooms/:id/members/:userId/ban', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   const targetId = Number(req.params.userId);
-  if (!Number.isInteger(targetId) || !store.getUserById(targetId)) {
+  if (!Number.isInteger(targetId) || !await store.getUserById(targetId)) {
     return res.status(404).json({ error: 'That person was not found.' });
   }
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   const actorRole = access.membership.role;
   if (!['owner', 'moderator'].includes(actorRole)) {
     return res.status(403).json({ error: 'Only the room owner or a moderator can ban members.' });
   }
-  const target = store.getMembership(roomId, targetId);
+  const target = await store.getMembership(roomId, targetId);
   if (target?.role === 'owner' || Number(access.room.ownerId) === targetId) {
     return res.status(403).json({ error: 'The room owner cannot be banned.' });
   }
@@ -2021,42 +2021,42 @@ app.post('/api/rooms/:id/members/:userId/ban', requireAuth, (req, res) => {
   }
   if (banned) {
     const reason = cleanText(req.body?.reason, 200);
-    const result = store.banRoomMember(roomId, targetId, req.user.id, reason);
+    const result = await store.banRoomMember(roomId, targetId, req.user.id, reason);
     if (!result) return res.status(400).json({ error: 'That person cannot be banned.' });
-    kickClientFromRoom(roomId, targetId, 'You are banned from this room.');
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    await kickClientFromRoom(roomId, targetId, 'You are banned from this room.');
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return res.json({ banned: true, membership: result });
   }
-  const unbanned = store.unbanRoomMember(roomId, targetId);
+  const unbanned = await store.unbanRoomMember(roomId, targetId);
   if (!unbanned) return res.status(400).json({ error: 'That person is not banned.' });
-  broadcastLobby();
+  await broadcastLobby();
   return res.json({ banned: false, membership: unbanned });
 });
 
-app.post('/api/rooms/:id/transfer', requireAuth, (req, res) => {
+app.post('/api/rooms/:id/transfer', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (access.membership.role !== 'owner') {
     return res.status(403).json({ error: 'Only the room owner can transfer ownership.' });
   }
   const targetId = Number(req.body?.userId);
-  if (!Number.isInteger(targetId) || !store.getMembership(roomId, targetId) || store.getMembership(roomId, targetId).banned) {
+  if (!Number.isInteger(targetId) || !await store.getMembership(roomId, targetId) || (await store.getMembership(roomId, targetId)).banned) {
     return res.status(400).json({ error: 'Choose an active member of this room.' });
   }
-  const room = store.transferRoomOwnership(roomId, targetId);
+  const room = await store.transferRoomOwnership(roomId, targetId);
   if (!room) return res.status(400).json({ error: 'Could not transfer ownership.' });
-  broadcastRoomState(roomId);
-  broadcastLobby();
+  await broadcastRoomState(roomId);
+  await broadcastLobby();
   return res.json({ room });
 });
 
 /* ------------------------------ invites ------------------------------ */
 
-app.post('/api/rooms/:id/invites', requireAuth, (req, res) => {
+app.post('/api/rooms/:id/invites', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (!['owner', 'moderator'].includes(access.membership.role)) {
     return res.status(403).json({ error: 'Only the room owner or a moderator can make invite links.' });
@@ -2071,60 +2071,60 @@ app.post('/api/rooms/:id/invites', requireAuth, (req, res) => {
     }
     maxUses = value;
   }
-  const result = store.createRoomInvite(roomId, req.user.id, {
+  const result = await store.createRoomInvite(roomId, req.user.id, {
     expiresAt: Date.now() + expiresInHours * HOUR,
     maxUses,
   });
   return res.status(201).json({ invite: result.invite, token: result.token });
 });
 
-app.get('/api/rooms/:id/invites', requireAuth, (req, res) => {
+app.get('/api/rooms/:id/invites', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (!['owner', 'moderator'].includes(access.membership.role)) {
     return res.status(403).json({ error: 'Only the room owner or a moderator can see invite links.' });
   }
-  const invites = store.listRoomInvites(roomId).map((invite) => ({
+  const invites = (await store.listRoomInvites(roomId)).map((invite) => ({
     ...invite,
     active: store.isInviteUsable(invite),
   }));
   return res.json({ invites });
 });
 
-app.delete('/api/rooms/:id/invites/:inviteId', requireAuth, (req, res) => {
+app.delete('/api/rooms/:id/invites/:inviteId', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   const inviteId = Number(req.params.inviteId);
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
   if (!['owner', 'moderator'].includes(access.membership.role)) {
     return res.status(403).json({ error: 'Only the room owner or a moderator can revoke invite links.' });
   }
-  if (!Number.isInteger(inviteId) || !store.revokeRoomInvite(roomId, inviteId)) {
+  if (!Number.isInteger(inviteId) || !await store.revokeRoomInvite(roomId, inviteId)) {
     return res.status(404).json({ error: 'Invite not found or already revoked.' });
   }
   return res.json({ ok: true });
 });
 
-app.post('/api/invites/:token/accept', requireAuth, (req, res) => {
+app.post('/api/invites/:token/accept', requireAuth, async (req, res) => {
   if (tooMany(res, `invite-accept:${req.user.id}`, limiters.inviteAttempt, 'Too many invite tries. Please wait and try again.')) return;
-  const result = store.acceptRoomInvite(String(req.params.token || ''), req.user.id);
+  const result = await store.acceptRoomInvite(String(req.params.token || ''), req.user.id);
   if (result.error === 'banned') return res.status(403).json({ error: 'You are banned from this room.' });
   if (result.error) return res.status(404).json({ error: 'This invite link is invalid, expired, or already used up.' });
   if (result.joined) {
-    broadcastLobby();
-    broadcastPresence();
+    await broadcastLobby();
+    await broadcastPresence();
   }
   return res.json({ room: result.room, joined: result.joined });
 });
 
-app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
+app.get('/api/rooms/:id/messages', requireAuth, async (req, res) => {
   const roomId = Number(req.params.id);
   if (!Number.isInteger(roomId) || roomId < 1) return res.status(404).json({ error: 'Room not found.' });
   if (tooMany(res, `room-msgs:${req.user.id}`, limiters.roomMessages, 'Too many requests. Please wait a moment.')) return;
-  const access = roomForMember(roomId, req.user.id, res);
+  const access = await roomForMember(roomId, req.user.id, res);
   if (!access) return;
-  return res.json(pageWithAvatarRefs(store.listRoomMessages(roomId, req.query.limit, req.query.beforeId)));
+  return res.json(pageWithAvatarRefs(await store.listRoomMessages(roomId, req.query.limit, req.query.beforeId)));
 });
 
 /* ----------------------------- learning log -------------------------- */
@@ -2141,18 +2141,18 @@ function cleanDay(value) {
   return value;
 }
 
-app.get('/api/activity', requireAuth, (req, res) => {
-  res.json({ entries: store.listActivities(req.user.id) });
+app.get('/api/activity', requireAuth, async (req, res) => {
+  res.json({ entries: await store.listActivities(req.user.id) });
 });
 
-app.get('/api/activity/summary', requireAuth, (req, res) => {
+app.get('/api/activity/summary', requireAuth, async (req, res) => {
   const range = ['week', 'month', 'all'].includes(String(req.query.range))
     ? String(req.query.range)
     : 'week';
-  res.json(store.getActivitySummary(req.user.id, range, new Date(), req.user.timezone));
+  res.json(await store.getActivitySummary(req.user.id, range, new Date(), req.user.timezone));
 });
 
-app.post('/api/activity', requireAuth, (req, res) => {
+app.post('/api/activity', requireAuth, async (req, res) => {
   const kind = store.ACTIVITY_KINDS.includes(req.body?.kind) ? req.body.kind : 'other';
   const name = cleanText(req.body?.name, 40);
   const topic = cleanText(req.body?.topic, 120);
@@ -2177,12 +2177,12 @@ app.post('/api/activity', requireAuth, (req, res) => {
     day = parsed;
   }
   // The 24-hour cap spans every source, focus sessions included.
-  const dayTotal = store.activitySecondsOnDay(req.user.id, day) + store.focusSecondsOnDay(req.user.id, day);
+  const dayTotal = await store.activitySecondsOnDay(req.user.id, day) + await store.focusSecondsOnDay(req.user.id, day);
   if (dayTotal + minutes * 60 > 24 * 60 * 60) {
     return res.status(400).json({ error: 'That would put more than 24 hours on one day.' });
   }
 
-  const entry = store.createActivity(req.user.id, {
+  const entry = await store.createActivity(req.user.id, {
     kind,
     name,
     topic,
@@ -2205,7 +2205,7 @@ const IMMUTABLE_TIME_FIELDS = [
 ];
 
 // Users can edit the tool, website, type, and topic. The recorded time and day stay fixed.
-app.patch('/api/activity/:id', requireAuth, (req, res) => {
+app.patch('/api/activity/:id', requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'Entry not found.' });
 
@@ -2224,37 +2224,37 @@ app.patch('/api/activity/:id', requireAuth, (req, res) => {
   if (!name) return res.status(400).json({ error: 'Please enter the tool or website name.' });
   if (!topic) return res.status(400).json({ error: 'Please say what you learned.' });
 
-  const entry = store.updateActivity(req.user.id, id, { kind, name, topic });
+  const entry = await store.updateActivity(req.user.id, id, { kind, name, topic });
   if (!entry) return res.status(404).json({ error: 'Entry not found.' });
   return res.json({ entry });
 });
 
-app.delete('/api/activity/auto', requireAuth, (req, res) => {
-  const removed = store.clearAutoActivities(req.user.id);
+app.delete('/api/activity/auto', requireAuth, async (req, res) => {
+  const removed = await store.clearAutoActivities(req.user.id);
   return res.json({ ok: true, removed });
 });
 
-app.delete('/api/activity/:id', requireAuth, (req, res) => {
+app.delete('/api/activity/:id', requireAuth, async (req, res) => {
   const id = Number(req.params.id);
-  const removed = Number.isInteger(id) ? store.removeActivity(req.user.id, id) : false;
+  const removed = Number.isInteger(id) ? await store.removeActivity(req.user.id, id) : false;
   if (!removed) return res.status(404).json({ error: 'Entry not found.' });
   return res.json({ ok: true });
 });
 
 /* ----------------------- public share and tracker -------------------- */
 
-app.get('/api/share', requireAuth, (req, res) => {
-  res.json(store.getShareInfo(req.user.id));
+app.get('/api/share', requireAuth, async (req, res) => {
+  res.json(await store.getShareInfo(req.user.id));
 });
 
 app.post('/api/share', requireAuth, async (req, res) => {
   if (!(await requireReauth(req, res))) return;
   // A tracker token is only created once the user has allowed auto-tracking.
   // The plain-text token is returned only when it is created here.
-  const token = store.ensureShareToken(req.user.id);
+  const token = await store.ensureShareToken(req.user.id);
   const trackerToken =
-    req.user.autoTracking === true ? store.ensureTrackerToken(req.user.id) : null;
-  const info = store.getShareInfo(req.user.id);
+    req.user.autoTracking === true ? await store.ensureTrackerToken(req.user.id) : null;
+  const info = await store.getShareInfo(req.user.id);
   return res.json({
     shareToken: token,
     shareEnabled: info.shareEnabled,
@@ -2264,15 +2264,15 @@ app.post('/api/share', requireAuth, async (req, res) => {
   });
 });
 
-app.delete('/api/share', requireAuth, (req, res) => {
-  store.disableShare(req.user.id);
+app.delete('/api/share', requireAuth, async (req, res) => {
+  await store.disableShare(req.user.id);
   return res.json({ ok: true });
 });
 
 app.post('/api/tracker/token', requireAuth, async (req, res) => {
   if (tooMany(res, `tracker-token:${req.user.id}`, limiters.trackerToken, 'Too many token changes. Please wait and try again.')) return;
   if (req.body?.revoke === true) {
-    store.revokeTrackerToken(req.user.id);
+    await store.revokeTrackerToken(req.user.id);
     return res.json({ trackerToken: null, trackerTokenSet: false });
   }
   if (!(await requireReauth(req, res))) return;
@@ -2281,11 +2281,11 @@ app.post('/api/tracker/token', requireAuth, async (req, res) => {
       error: 'Allow auto-tracking first. You can turn it on from the Learning page or profile settings.',
     });
   }
-  return res.json({ trackerToken: store.rotateTrackerToken(req.user.id), trackerTokenSet: true });
+  return res.json({ trackerToken: await store.rotateTrackerToken(req.user.id), trackerTokenSet: true });
 });
 
-app.delete('/api/tracker/token', requireAuth, (req, res) => {
-  store.revokeTrackerToken(req.user.id);
+app.delete('/api/tracker/token', requireAuth, async (req, res) => {
+  await store.revokeTrackerToken(req.user.id);
   return res.json({ ok: true, trackerTokenSet: false });
 });
 
@@ -2295,14 +2295,14 @@ function cleanTrackerKey(value) {
   return /^[A-Za-z0-9_.:-]{8,80}$/.test(key) ? key : '';
 }
 
-app.post('/api/tracker/activity', (req, res) => {
+app.post('/api/tracker/activity', async (req, res) => {
   const header = String(req.headers.authorization || '');
   const token = header.startsWith('Bearer ')
     ? header.slice(7).trim()
     : typeof req.body?.token === 'string'
       ? req.body.token
       : '';
-  const user = store.getUserByTrackerToken(token);
+  const user = await store.getUserByTrackerToken(token);
   if (!user) return res.status(401).json({ error: 'Tracker token is not correct.' });
   if (store.isSuspended(user)) return res.status(403).json({ error: 'This account is suspended.' });
   if (tooMany(res, `tracker:${user.id}`, limiters.tracker, 'Too many tracker updates. Please wait a minute.')) return;
@@ -2366,17 +2366,17 @@ app.post('/api/tracker/activity', (req, res) => {
     }
 
     const idKey = cleanTrackerKey(item?.id ?? item?.idempotencyKey);
-    if (idKey && store.trackerIdExists(user.id, idKey)) {
+    if (idKey && await store.trackerIdExists(user.id, idKey)) {
       skipped += 1;
       continue;
     }
 
     if (source === 'extension') {
       // Browser-extension time has priority. Remove overlapping PC-tracker browser time.
-      store.trimPcTrackerOverlap(user.id, startMs, endMs);
+      await store.trimPcTrackerOverlap(user.id, startMs, endMs);
       // Whatever still overlaps is already-counted extension time (retry or
       // duplicate report without a usable id) — do not credit it twice.
-      const overlap = store.trackerOverlapSeconds(user.id, startMs, endMs);
+      const overlap = await store.trackerOverlapSeconds(user.id, startMs, endMs);
       if (overlap > 0) {
         rawSeconds -= overlap;
         if (rawSeconds < 5) {
@@ -2387,7 +2387,7 @@ app.post('/api/tracker/activity', (req, res) => {
       }
     } else {
       // PC tracker: drop time that was already counted (retries, double reports, extension time).
-      const overlap = store.trackerOverlapSeconds(user.id, startMs, endMs);
+      const overlap = await store.trackerOverlapSeconds(user.id, startMs, endMs);
       if (overlap > 0) {
         rawSeconds -= overlap;
         if (rawSeconds < 5) {
@@ -2406,7 +2406,7 @@ app.post('/api/tracker/activity', (req, res) => {
     // A day cannot be credited past 24 hours across focus + learning log.
     const entryDay = store.dayKey(new Date(startMs), userTz);
     const dayCredited =
-      store.activitySecondsOnDay(user.id, entryDay) + store.focusSecondsOnDay(user.id, entryDay);
+      await store.activitySecondsOnDay(user.id, entryDay) + await store.focusSecondsOnDay(user.id, entryDay);
     if (dayCredited + rawSeconds > 24 * 60 * 60) {
       rawSeconds = 24 * 60 * 60 - dayCredited;
       if (rawSeconds < 5) {
@@ -2416,7 +2416,7 @@ app.post('/api/tracker/activity', (req, res) => {
       startMs = endMs - rawSeconds * 1000;
     }
 
-    const entry = store.createActivity(user.id, {
+    const entry = await store.createActivity(user.id, {
       kind,
       name,
       topic: cleanText(item?.topic ?? item?.title, 120) || name,
@@ -2424,7 +2424,7 @@ app.post('/api/tracker/activity', (req, res) => {
       day: store.dayKey(new Date(startMs), userTz),
       source: 'tracker',
     });
-    store.recordTrackerEvent({
+    await store.recordTrackerEvent({
       userId: user.id,
       activityId: entry.id,
       source,
@@ -2464,9 +2464,9 @@ app.get('/api/voice/diagnostics', requireAuth, (req, res) => {
 app.get('/api/public/share/:token', (req, res, next) => {
   if (tooMany(res, `share:${req.ip || 'unknown'}`, limiters.publicShare, 'Too many requests. Please wait a moment.')) return;
   return next();
-}, (req, res) => {
+}, async (req, res) => {
   const token = String(req.params.token);
-  const data = store.getPublicShare(token);
+  const data = await store.getPublicShare(token);
   if (!data) return res.status(404).json({ error: 'This stats link is not active.' });
   // Uploaded photos are referenced, not embedded; the token-scoped route
   // below serves the image to whoever holds this share link.
@@ -2476,9 +2476,9 @@ app.get('/api/public/share/:token', (req, res, next) => {
   return res.json(data);
 });
 
-app.get('/api/public/share/:token/avatar', (req, res) => {
+app.get('/api/public/share/:token/avatar', async (req, res) => {
   if (tooMany(res, `share:${req.ip || 'unknown'}`, limiters.publicShare, 'Too many requests. Please wait a moment.')) return;
-  const avatar = store.getPublicShareAvatar(String(req.params.token));
+  const avatar = await store.getPublicShareAvatar(String(req.params.token));
   const match =
     typeof avatar === 'string'
       ? /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(avatar)
@@ -2494,10 +2494,10 @@ app.get('/api/public/share/:token/avatar', (req, res) => {
 
 /* ------------------------- health and readiness ---------------------- */
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   let dbOk = true;
   try {
-    store.db.prepare('SELECT 1 AS ok').get();
+    await store.pingDatabase();
   } catch {
     dbOk = false;
   }
@@ -2509,10 +2509,10 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.get('/api/ready', (req, res) => {
+app.get('/api/ready', async (req, res) => {
   let dbOk = true;
   try {
-    store.db.prepare('SELECT 1 AS ok').get();
+    await store.pingDatabase();
   } catch {
     dbOk = false;
   }
@@ -2617,8 +2617,8 @@ function visibleStatus(ownerId, status, shareAllowed, viewerId) {
   return idleStatus();
 }
 
-function publicMember(client, roomId, viewerId) {
-  const membership = store.getMembership(roomId, client.userId);
+async function publicMember(client, roomId, viewerId) {
+  const membership = await store.getMembership(roomId, client.userId);
   return {
     ...publicPeer(client),
     role: membership?.role ?? 'member',
@@ -2628,25 +2628,24 @@ function publicMember(client, roomId, viewerId) {
   };
 }
 
-function presenceMembers(roomId, viewerId) {
+async function presenceMembers(roomId, viewerId) {
   const presence = roomPresence.get(roomId);
-  const members = presence
-    ? [...presence.values()]
-        .filter(
-          (client) =>
-            client.userId === viewerId || !store.isBlockedBetween(viewerId, client.userId),
-        )
-        .map((client) => publicMember(client, roomId, viewerId))
-    : [];
+  const members = [];
+  if (presence) {
+    for (const client of presence.values()) {
+      if (client.userId !== viewerId && await store.isBlockedBetween(viewerId, client.userId)) continue;
+      members.push(await publicMember(client, roomId, viewerId));
+    }
+  }
   for (const [userId, detached] of detachedStatusByUser) {
     if (detached.roomId !== roomId || clientsByUser.has(userId)) continue;
     if (!liveDetached(userId)) continue;
     // An away entry itself reveals a running watch, so it is only listed
     // when the owner allowed sharing their activity.
     if (!detached.shareActivity && userId !== viewerId) continue;
-    const membership = store.getMembership(roomId, userId);
+    const membership = await store.getMembership(roomId, userId);
     if (!membership || membership.banned) continue;
-    if (userId !== viewerId && store.isBlockedBetween(viewerId, userId)) continue;
+    if (userId !== viewerId && await store.isBlockedBetween(viewerId, userId)) continue;
     members.push({
       userId,
       username: detached.username,
@@ -2662,14 +2661,14 @@ function presenceMembers(roomId, viewerId) {
   return members;
 }
 
-function buildLobbyFor(userId) {
-  return store.listRoomsForUser(userId).map((room) => {
+async function buildLobbyFor(userId) {
+  return Promise.all((await store.listRoomsForUser(userId)).map(async (room) => {
     // Do not leak members of a private room to someone who is not a member.
     const members =
-      room.visibility === 'public' || room.isMember ? presenceMembers(room.id, userId) : [];
+      room.visibility === 'public' || room.isMember ? await presenceMembers(room.id, userId) : [];
     const onlineCount = roomPresence.get(room.id)?.size ?? 0;
     return { ...room, onlineCount, members };
-  });
+  }));
 }
 
 function buildGroupCall() {
@@ -2677,9 +2676,9 @@ function buildGroupCall() {
   return { count: 0, members: [] };
 }
 
-function broadcastLobby() {
+async function broadcastLobby() {
   for (const client of clientsByUser.values()) {
-    send(client.ws, { type: 'lobby', rooms: buildLobbyFor(client.userId) });
+    send(client.ws, { type: 'lobby', rooms: await buildLobbyFor(client.userId) });
   }
 }
 
@@ -2688,9 +2687,9 @@ function broadcastCalls() {
   for (const client of clientsByUser.values()) send(client.ws, { type: 'calls.update', group });
 }
 
-function broadcastPresence() {
+async function broadcastPresence() {
   for (const client of clientsByUser.values()) {
-    const users = store.getDirectoryUsersFor(client.userId).map((user) => {
+    const users = (await store.getDirectoryUsersFor(client.userId)).map((user) => {
       const connected = clientsByUser.get(user.userId);
       const detached = connected ? null : liveDetached(user.userId);
       const shareAllowed = connected ? connected.shareActivity : detached?.shareActivity;
@@ -2711,8 +2710,8 @@ function broadcastPresence() {
   }
 }
 
-function broadcastRoomState(roomId) {
-  const room = store.getRoom(roomId);
+async function broadcastRoomState(roomId) {
+  const room = await store.getRoom(roomId);
   const presence = roomPresence.get(roomId);
   if (!room || !presence) return;
   // presenceMembers() also lists away watchers whose timer still runs here.
@@ -2720,7 +2719,7 @@ function broadcastRoomState(roomId) {
   for (const client of presence.values()) {
     send(client.ws, {
       type: 'room.state',
-      room: { ...room, members: presenceMembers(roomId, client.userId) },
+      room: { ...room, members: await presenceMembers(roomId, client.userId) },
     });
   }
 }
@@ -2735,12 +2734,12 @@ function updateConnectedProfile(user) {
     // Coalesce the fan-out: a burst of profile saves produces one lobby /
     // presence / room broadcast with the latest state, not one per save.
     if (client.profileBroadcastTimer) return;
-    client.profileBroadcastTimer = setTimeout(() => {
+    client.profileBroadcastTimer = setTimeout(async () => {
       client.profileBroadcastTimer = null;
       if (client.closed) return;
-      if (client.roomId != null) broadcastRoomState(client.roomId);
-      broadcastLobby();
-      broadcastPresence();
+      if (client.roomId != null) await broadcastRoomState(client.roomId);
+      await broadcastLobby();
+      await broadcastPresence();
     }, 200);
     client.profileBroadcastTimer.unref?.();
   }
@@ -2780,7 +2779,7 @@ function leaveCall(client) {
  * both sides: each is removed from the call and told it was cancelled, so
  * neither client keeps a live mic or a ringing prompt for the other.
  */
-function endDmCallBetween(userId, otherId) {
+async function endDmCallBetween(userId, otherId) {
   const key = `dm:${Math.min(userId, otherId)}:${Math.max(userId, otherId)}`;
   const mine = clientsByUser.get(userId);
   const theirs = clientsByUser.get(otherId);
@@ -2790,7 +2789,7 @@ function endDmCallBetween(userId, otherId) {
   if (theirs?.callKey === key) leaveCall(theirs);
   if (mine) send(mine.ws, { type: 'call.cancelled', callKey: key, fromUserId: otherId });
   if (theirs) send(theirs.ws, { type: 'call.cancelled', callKey: key, fromUserId: userId });
-  afterCallChange(mine ?? theirs);
+  await afterCallChange(mine ?? theirs);
 }
 
 /**
@@ -2807,23 +2806,23 @@ function severRoomVoiceBetween(userId, otherId) {
   send(theirs.ws, { type: 'voice.peer-left', userId });
 }
 
-function afterCallChange(client) {
-  if (client.roomId != null) broadcastRoomState(client.roomId);
-  broadcastLobby();
+async function afterCallChange(client) {
+  if (client.roomId != null) await broadcastRoomState(client.roomId);
+  await broadcastLobby();
   broadcastCalls();
 }
 
-function closeTimerSegment(roomId, userId) {
-  const timer = store.getRoomTimer(roomId);
+async function closeTimerSegment(roomId, userId) {
+  const timer = await store.getRoomTimer(roomId);
   if (timer?.runId && timer.phase === 'focus' && timer.status === 'running') {
-    store.closeTimerParticipant(timer.runId, userId, timerElapsedMs(timer, Date.now()));
+    await store.closeTimerParticipant(timer.runId, userId, timerElapsedMs(timer, Date.now()));
   }
 }
 
-function removeFromRoom(client) {
+async function removeFromRoom(client) {
   const roomId = client.roomId;
   if (roomId == null) return;
-  closeTimerSegment(roomId, client.userId);
+  await closeTimerSegment(roomId, client.userId);
   if (client.callKey === `room:${roomId}`) leaveCall(client);
   client.roomId = null;
 
@@ -2831,10 +2830,10 @@ function removeFromRoom(client) {
   if (!presence) return;
   presence.delete(client.userId);
   if (presence.size === 0) roomPresence.delete(roomId);
-  else broadcastRoomState(roomId);
+  else await broadcastRoomState(roomId);
 }
 
-function cleanupClient(client) {
+async function cleanupClient(client) {
   if (client.closed) return;
   client.closed = true;
   if (client.statusBroadcastTimer) {
@@ -2864,21 +2863,21 @@ function cleanupClient(client) {
   // user as connected and skips their detached "away" entry.
   if (clientsByUser.get(client.userId) === client) clientsByUser.delete(client.userId);
   clientsByWs.delete(client.ws);
-  removeFromRoom(client);
-  if (detachedRoomId != null) broadcastRoomState(detachedRoomId);
+  await removeFromRoom(client);
+  if (detachedRoomId != null) await broadcastRoomState(detachedRoomId);
   if (client.callKey != null) leaveCall(client);
-  broadcastLobby();
+  await broadcastLobby();
   broadcastCalls();
-  broadcastPresence();
+  await broadcastPresence();
 }
 
-function forwardSignal(client, msg, target) {
+async function forwardSignal(client, msg, target) {
   if (
     !target ||
     target.userId === client.userId ||
     client.callKey == null ||
     client.callKey !== target.callKey ||
-    store.isBlockedBetween(client.userId, target.userId)
+    await store.isBlockedBetween(client.userId, target.userId)
   ) {
     return;
   }
@@ -2933,8 +2932,8 @@ function timerElapsedMs(timer, nowMs) {
   return Math.min(raw, timer.durationSeconds * 1000);
 }
 
-function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
-  const timer = store.getRoomTimer(roomId);
+async function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
+  const timer = await store.getRoomTimer(roomId);
   if (!timer) return null;
   if (timer.status !== 'running' && timer.status !== 'paused') return null;
   const elapsedMs = timerElapsedMs(timer, nowMs);
@@ -2947,7 +2946,7 @@ function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
   const wasFocus = timer.phase === 'focus';
   let logged = 0;
   if (log && wasFocus && timer.runId) {
-    for (const participant of store.listTimerParticipants(timer.runId)) {
+    for (const participant of await store.listTimerParticipants(timer.runId)) {
       // Credit only the time this person was actually present in the round:
       // accumulated closed segments plus any still-open segment, capped at
       // the round's elapsed (itself capped at the scheduled duration).
@@ -2958,8 +2957,8 @@ function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
       const presentMs = Math.min(participant.presentMs + openSegmentMs, elapsedMs);
       const seconds = Math.floor(presentMs / 1000);
       if (seconds < 60) continue;
-      if (!store.getUserById(participant.userId)) continue;
-      const result = store.logFocusSession(participant.userId, null, seconds, new Date(endedAtMs), {
+      if (!await store.getUserById(participant.userId)) continue;
+      const result = await store.logFocusSession(participant.userId, null, seconds, new Date(endedAtMs), {
         idemKey: `room:${roomId}:${timer.runId}:${participant.userId}`,
         roomId,
       });
@@ -2969,7 +2968,7 @@ function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
 
   const next = nextPhaseInfo(timer, timer.phase, timer.round);
   const nextDuration = phaseDuration(timer, next.phase);
-  store.updateRoomTimer(roomId, {
+  await store.updateRoomTimer(roomId, {
     status: 'idle',
     phase: next.phase,
     round: next.round,
@@ -2981,44 +2980,44 @@ function finalizeRoomTimer(roomId, { log = true, nowMs = Date.now() } = {}) {
   return { completedPhase: timer.phase, nextPhase: next.phase, logged, wasFocus };
 }
 
-function advanceRoomTimerIfDue(roomId, nowMs = Date.now()) {
-  const timer = store.getRoomTimer(roomId);
+async function advanceRoomTimerIfDue(roomId, nowMs = Date.now()) {
+  const timer = await store.getRoomTimer(roomId);
   if (!timer || timer.status !== 'running') return false;
   const elapsedMs = timer.elapsedMs + Math.max(0, nowMs - (timer.startedAt ?? nowMs));
   if (elapsedMs < timer.durationSeconds * 1000) return false;
-  finalizeRoomTimer(roomId, { log: true, nowMs });
-  broadcastRoomState(roomId);
-  broadcastLobby();
+  await finalizeRoomTimer(roomId, { log: true, nowMs });
+  await broadcastRoomState(roomId);
+  await broadcastLobby();
   return true;
 }
 
-function advanceAllDueTimers() {
-  for (const roomId of store.listRoomsWithRunningTimers()) {
+async function advanceAllDueTimers() {
+  for (const roomId of await store.listRoomsWithRunningTimers()) {
     try {
-      advanceRoomTimerIfDue(roomId);
+      await advanceRoomTimerIfDue(roomId);
     } catch (error) {
       logger.error('room_timer.advance_failed', { roomId }, error);
     }
   }
 }
 
-function handleRoomTimer(client, msg) {
+async function handleRoomTimer(client, msg) {
   const roomId = Number(msg.roomId ?? client.roomId);
   if (!Number.isInteger(roomId) || roomId < 1) return sendError(client, 'Room not found.');
   if (client.roomId !== roomId) {
     return sendError(client, 'Join the room before using its shared timer.');
   }
-  const membership = store.getMembership(roomId, client.userId);
+  const membership = await store.getMembership(roomId, client.userId);
   if (!membership || membership.banned) {
     return sendError(client, 'You are not a member of this room.');
   }
-  const room = store.getRoom(roomId);
+  const room = await store.getRoom(roomId);
   if (!['owner', 'moderator'].includes(membership.role) && room?.ownerId != null) {
     return sendError(client, 'Only the room owner or a moderator can control the shared timer.');
   }
 
-  advanceRoomTimerIfDue(roomId);
-  let timer = store.getRoomTimer(roomId);
+  await advanceRoomTimerIfDue(roomId);
+  let timer = await store.getRoomTimer(roomId);
   if (!timer) return sendError(client, 'Room not found.');
   const action = String(msg.action || '');
   const now = Date.now();
@@ -3040,10 +3039,10 @@ function handleRoomTimer(client, msg) {
       const merged = { ...timer, ...fields };
       fields.durationSeconds = phaseDuration(merged, merged.phase);
       if (timer.status === 'idle') fields.elapsedMs = 0;
-      store.updateRoomTimer(roomId, fields);
+      await store.updateRoomTimer(roomId, fields);
     }
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
@@ -3052,7 +3051,7 @@ function handleRoomTimer(client, msg) {
     if (timer.status === 'paused') return sendError(client, 'Resume or reset the paused timer.');
     const runId = crypto.randomUUID();
     const startedAt = now;
-    store.updateRoomTimer(roomId, {
+    await store.updateRoomTimer(roomId, {
       status: 'running',
       phase: timer.phase,
       durationSeconds: phaseDuration(timer, timer.phase),
@@ -3063,33 +3062,33 @@ function handleRoomTimer(client, msg) {
     const presence = roomPresence.get(roomId);
     const participants = new Set([client.userId]);
     if (presence) for (const memberClient of presence.values()) participants.add(memberClient.userId);
-    for (const userId of participants) store.addTimerParticipant(runId, roomId, userId, 0);
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    for (const userId of participants) await store.addTimerParticipant(runId, roomId, userId, 0);
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
   if (action === 'pause') {
     if (timer.status !== 'running') return sendError(client, 'The shared timer is not running.');
     const elapsedMs = timerElapsedMs(timer, now);
-    if (timer.runId) store.closeAllTimerParticipants(timer.runId, elapsedMs);
-    store.updateRoomTimer(roomId, { status: 'paused', elapsedMs, startedAt: null });
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    if (timer.runId) await store.closeAllTimerParticipants(timer.runId, elapsedMs);
+    await store.updateRoomTimer(roomId, { status: 'paused', elapsedMs, startedAt: null });
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
   if (action === 'resume') {
     if (timer.status !== 'paused') return sendError(client, 'The shared timer is not paused.');
-    store.updateRoomTimer(roomId, { status: 'running', startedAt: now });
+    await store.updateRoomTimer(roomId, { status: 'running', startedAt: now });
     if (timer.runId && timer.phase === 'focus') {
       const presence = roomPresence.get(roomId);
       const present = new Set([client.userId]);
       if (presence) for (const memberClient of presence.values()) present.add(memberClient.userId);
-      for (const userId of present) store.addTimerParticipant(timer.runId, roomId, userId, timer.elapsedMs);
+      for (const userId of present) await store.addTimerParticipant(timer.runId, roomId, userId, timer.elapsedMs);
     }
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
@@ -3097,7 +3096,7 @@ function handleRoomTimer(client, msg) {
     if (timer.status === 'running') {
       // A reset cancels the round without logging time.
       const round = timer.phase === 'focus' ? timer.round : timer.round;
-      store.updateRoomTimer(roomId, {
+      await store.updateRoomTimer(roomId, {
         status: 'idle',
         round,
         durationSeconds: phaseDuration(timer, timer.phase),
@@ -3106,7 +3105,7 @@ function handleRoomTimer(client, msg) {
         runId: null,
       });
     } else {
-      store.updateRoomTimer(roomId, {
+      await store.updateRoomTimer(roomId, {
         status: 'idle',
         durationSeconds: phaseDuration(timer, timer.phase),
         elapsedMs: 0,
@@ -3114,24 +3113,24 @@ function handleRoomTimer(client, msg) {
         runId: null,
       });
     }
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
   if (action === 'skip') {
     if (timer.status === 'idle') return sendError(client, 'Start the shared timer before skipping a phase.');
-    finalizeRoomTimer(roomId, { log: false, nowMs: now });
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    await finalizeRoomTimer(roomId, { log: false, nowMs: now });
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
   if (action === 'finish') {
     if (timer.status === 'idle') return sendError(client, 'The shared timer is not running.');
-    finalizeRoomTimer(roomId, { log: true, nowMs: now });
-    broadcastRoomState(roomId);
-    broadcastLobby();
+    await finalizeRoomTimer(roomId, { log: true, nowMs: now });
+    await broadcastRoomState(roomId);
+    await broadcastLobby();
     return;
   }
 
@@ -3147,28 +3146,28 @@ function handleRoomTimer(client, msg) {
 // messages can no longer multiply into a flood of presence payloads.
 const STATUS_BROADCAST_MIN_MS = 1000;
 
-function broadcastStatus(client) {
+async function broadcastStatus(client) {
   client.lastStatusBroadcastAt = Date.now();
-  if (client.roomId != null) broadcastRoomState(client.roomId);
-  broadcastPresence();
+  if (client.roomId != null) await broadcastRoomState(client.roomId);
+  await broadcastPresence();
 }
 
-function scheduleStatusBroadcast(client) {
+async function scheduleStatusBroadcast(client) {
   const now = Date.now();
   const last = client.lastStatusBroadcastAt || 0;
   if (now - last >= STATUS_BROADCAST_MIN_MS) {
-    broadcastStatus(client);
+    await broadcastStatus(client);
     return;
   }
   if (client.statusBroadcastTimer) return;
-  client.statusBroadcastTimer = setTimeout(() => {
+  client.statusBroadcastTimer = setTimeout(async () => {
     client.statusBroadcastTimer = null;
-    if (!client.closed) broadcastStatus(client);
+    if (!client.closed) await broadcastStatus(client);
   }, STATUS_BROADCAST_MIN_MS - (now - last));
   client.statusBroadcastTimer.unref?.();
 }
 
-function handleMessage(client, raw) {
+async function handleMessage(client, raw) {
   let msg;
   try {
     msg = JSON.parse(String(raw));
@@ -3181,9 +3180,9 @@ function handleMessage(client, raw) {
     case 'room.join': {
       const roomId = Number(msg.roomId);
       if (!Number.isInteger(roomId) || roomId < 1) return sendError(client, 'Room not found.');
-      const room = store.getRoom(roomId);
+      const room = await store.getRoom(roomId);
       if (!room) return sendError(client, 'Room not found. It may have been removed.');
-      const membership = store.getMembership(roomId, client.userId);
+      const membership = await store.getMembership(roomId, client.userId);
       if (!membership || membership.banned) {
         return sendError(
           client,
@@ -3192,12 +3191,12 @@ function handleMessage(client, raw) {
             : 'Room not found. It may not exist, or you are not a member.',
         );
       }
-      advanceRoomTimerIfDue(roomId);
+      await advanceRoomTimerIfDue(roomId);
       if (client.roomId === roomId) {
-        broadcastRoomState(roomId);
+        await broadcastRoomState(roomId);
         return;
       }
-      if (client.roomId != null) removeFromRoom(client);
+      if (client.roomId != null) await removeFromRoom(client);
       client.roomId = roomId;
       let presence = roomPresence.get(roomId);
       if (!presence) {
@@ -3205,26 +3204,26 @@ function handleMessage(client, raw) {
         roomPresence.set(roomId, presence);
       }
       presence.set(client.userId, client);
-      const timer = store.getRoomTimer(roomId);
+      const timer = await store.getRoomTimer(roomId);
       if (timer?.status === 'running' && timer.phase === 'focus' && timer.runId) {
-        store.addTimerParticipant(timer.runId, roomId, client.userId, timerElapsedMs(timer, Date.now()));
+        await store.addTimerParticipant(timer.runId, roomId, client.userId, timerElapsedMs(timer, Date.now()));
       }
-      broadcastRoomState(roomId);
-      broadcastLobby();
+      await broadcastRoomState(roomId);
+      await broadcastLobby();
       broadcastCalls();
       return;
     }
 
     case 'room.leave': {
       if (client.roomId == null) return;
-      removeFromRoom(client);
-      broadcastLobby();
+      await removeFromRoom(client);
+      await broadcastLobby();
       broadcastCalls();
       return;
     }
 
     case 'room.timer': {
-      handleRoomTimer(client, msg);
+      await handleRoomTimer(client, msg);
       return;
     }
 
@@ -3235,7 +3234,7 @@ function handleMessage(client, raw) {
         if (client.roomId == null || roomId !== client.roomId) {
           return sendError(client, 'Join the room before starting its call.');
         }
-        const membership = store.getMembership(roomId, client.userId);
+        const membership = await store.getMembership(roomId, client.userId);
         if (!membership || membership.banned) {
           return sendError(client, 'Join the room before starting its call.');
         }
@@ -3247,10 +3246,10 @@ function handleMessage(client, raw) {
         if (!Number.isInteger(targetId) || targetId === client.userId) {
           return sendError(client, 'Choose a friend to call.');
         }
-        if (!store.getUserById(targetId)) {
+        if (!await store.getUserById(targetId)) {
           return sendError(client, 'That person no longer has an account.');
         }
-        if (store.isBlockedBetween(client.userId, targetId)) {
+        if (await store.isBlockedBetween(client.userId, targetId)) {
           return sendError(client, 'You cannot call this person.');
         }
         if (!clientsByUser.has(targetId)) {
@@ -3271,15 +3270,18 @@ function handleMessage(client, raw) {
       }
       // Blocked pairs never see, hear, or signal each other in a room
       // call; each still talks to everyone else in the room.
-      const existingPeers = [...presence.values()]
-        .filter((other) => !store.isBlockedBetween(client.userId, other.userId))
-        .map(publicPeer);
+      const existingPeers = [];
+      for (const other of presence.values()) {
+        if (!await store.isBlockedBetween(client.userId, other.userId)) {
+          existingPeers.push(publicPeer(other));
+        }
+      }
       presence.set(client.userId, client);
       client.callKey = key;
 
       send(client.ws, { type: 'voice.joined', peers: existingPeers, key });
       for (const other of presence.values()) {
-        if (other.userId !== client.userId && !store.isBlockedBetween(client.userId, other.userId)) {
+        if (other.userId !== client.userId && !await store.isBlockedBetween(client.userId, other.userId)) {
           send(other.ws, { type: 'voice.peer-joined', peer: publicPeer(client) });
         }
       }
@@ -3296,14 +3298,14 @@ function handleMessage(client, raw) {
         }
       }
 
-      afterCallChange(client);
+      await afterCallChange(client);
       return;
     }
 
     case 'voice.leave': {
       if (client.callKey == null) return;
       leaveCall(client);
-      afterCallChange(client);
+      await afterCallChange(client);
       return;
     }
 
@@ -3315,19 +3317,19 @@ function handleMessage(client, raw) {
       const presence = callPresence.get(client.callKey);
       if (presence) {
         for (const other of presence.values()) {
-          if (other.userId !== client.userId && !store.isBlockedBetween(client.userId, other.userId)) {
+          if (other.userId !== client.userId && !await store.isBlockedBetween(client.userId, other.userId)) {
             send(other.ws, { type: 'voice.speaking', userId: client.userId, speaking });
           }
         }
       }
-      if (client.roomId != null) broadcastRoomState(client.roomId);
+      if (client.roomId != null) await broadcastRoomState(client.roomId);
       return;
     }
 
     case 'call.decline': {
       if (!limiters.callDecline.check(`decline:${client.userId}`)) return;
       const caller = clientsByUser.get(Number(msg.fromUserId));
-      if (caller && !store.isBlockedBetween(client.userId, caller.userId)) {
+      if (caller && !await store.isBlockedBetween(client.userId, caller.userId)) {
         send(caller.ws, {
           type: 'call.declined',
           byUserId: client.userId,
@@ -3340,7 +3342,7 @@ function handleMessage(client, raw) {
     case 'rtc.offer':
     case 'rtc.answer':
     case 'rtc.ice': {
-      forwardSignal(client, msg, clientsByUser.get(Number(msg.to)));
+      await forwardSignal(client, msg, clientsByUser.get(Number(msg.to)));
       return;
     }
 
@@ -3369,7 +3371,7 @@ function handleMessage(client, raw) {
       ) {
         return;
       }
-      scheduleStatusBroadcast(client);
+      await scheduleStatusBroadcast(client);
       return;
     }
 
@@ -3389,13 +3391,13 @@ function handleMessage(client, raw) {
       if (msg.roomId != null) {
         const roomId = Number(msg.roomId);
         if (!Number.isInteger(roomId) || roomId < 1) return;
-        const membership = store.getMembership(roomId, client.userId);
+        const membership = await store.getMembership(roomId, client.userId);
         if (!membership || membership.banned) return;
         const presence = roomPresence.get(roomId);
         if (presence) {
           for (const member of presence.values()) {
             if (member.userId === client.userId) continue;
-            if (store.isBlockedBetween(client.userId, member.userId)) continue;
+            if (await store.isBlockedBetween(client.userId, member.userId)) continue;
             send(member.ws, payload);
           }
         }
@@ -3404,7 +3406,7 @@ function handleMessage(client, raw) {
       if (msg.toUserId != null) {
         const recipientId = Number(msg.toUserId);
         if (!Number.isInteger(recipientId) || recipientId === client.userId) return;
-        if (store.isBlockedBetween(client.userId, recipientId)) return;
+        if (await store.isBlockedBetween(client.userId, recipientId)) return;
         const recipient = clientsByUser.get(recipientId);
         if (recipient) send(recipient.ws, payload);
       }
@@ -3418,19 +3420,19 @@ function handleMessage(client, raw) {
       if (msg.roomId != null) {
         const roomId = Number(msg.roomId);
         if (!Number.isInteger(roomId) || roomId < 1) return sendError(client, 'Room not found.');
-        const membership = store.getMembership(roomId, client.userId);
+        const membership = await store.getMembership(roomId, client.userId);
         if (!membership || membership.banned) {
           return sendError(client, 'Join this room to send messages.');
         }
         if (!limiters.chat.check(`chat:${client.userId}`)) {
           return sendError(client, 'You are sending messages too quickly. Please slow down.');
         }
-        const message = store.createMessage(client.userId, { roomId, body });
-        const memberIds = new Set(store.listRoomMembers(roomId).map((member) => member.userId));
+        const message = await store.createMessage(client.userId, { roomId, body });
+        const memberIds = new Set((await store.listRoomMembers(roomId)).map((member) => member.userId));
         for (const memberId of memberIds) {
           // Blocked pairs do not receive each other's room messages live;
           // history reads stay membership-based.
-          if (memberId !== client.userId && store.isBlockedBetween(client.userId, memberId)) continue;
+          if (memberId !== client.userId && await store.isBlockedBetween(client.userId, memberId)) continue;
           const target = clientsByUser.get(memberId);
           if (target) send(target.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
         }
@@ -3442,16 +3444,16 @@ function handleMessage(client, raw) {
         if (!Number.isInteger(recipientId) || recipientId === client.userId) {
           return sendError(client, 'Choose a friend to message.');
         }
-        if (!store.getUserById(recipientId)) {
+        if (!await store.getUserById(recipientId)) {
           return sendError(client, 'That person no longer has an account.');
         }
-        if (store.isBlockedBetween(client.userId, recipientId)) {
+        if (await store.isBlockedBetween(client.userId, recipientId)) {
           return sendError(client, 'You cannot message this person.');
         }
         if (!limiters.chat.check(`chat:${client.userId}`)) {
           return sendError(client, 'You are sending messages too quickly. Please slow down.');
         }
-        const message = store.createMessage(client.userId, { recipientId, body });
+        const message = await store.createMessage(client.userId, { recipientId, body });
         send(client.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
         const recipient = clientsByUser.get(recipientId);
         if (recipient) send(recipient.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
@@ -3466,14 +3468,14 @@ function handleMessage(client, raw) {
   }
 }
 
-wss.on('connection', (ws, _req, auth) => {
+wss.on('connection', async (ws, _req, auth) => {
   const user = auth.user;
   const existing = clientsByUser.get(user.id);
   if (existing) {
     existing.closed = true;
     clientsByUser.delete(existing.userId);
     clientsByWs.delete(existing.ws);
-    removeFromRoom(existing);
+    await removeFromRoom(existing);
     if (existing.callKey != null) leaveCall(existing);
     existing.ws.close(4000, 'Opened in another tab');
   }
@@ -3503,7 +3505,7 @@ wss.on('connection', (ws, _req, auth) => {
   ws.on('pong', () => {
     ws.isAlive = true;
   });
-  ws.on('message', (data) => {
+  ws.on('message', async (data) => {
     if (client.closed) return;
     const now = Date.now();
     if (now - client.windowStart > 10_000) {
@@ -3521,22 +3523,31 @@ wss.on('connection', (ws, _req, auth) => {
       return;
     }
     try {
-      handleMessage(client, data);
+      await handleMessage(client, data);
     } catch (error) {
       logger.error('realtime.message_error', { userId: client.userId }, error);
       sendError(client, 'Something went wrong in the live connection.');
     }
   });
-  ws.on('close', () => cleanupClient(client));
-  ws.on('error', () => cleanupClient(client));
+  ws.on('close', () => {
+    cleanupClient(client).catch((error) => logger.error('realtime.cleanup_error', { userId: client.userId }, error));
+  });
+  ws.on('error', () => {
+    cleanupClient(client).catch((error) => logger.error('realtime.cleanup_error', { userId: client.userId }, error));
+  });
 
-  send(ws, { type: 'hello', rooms: buildLobbyFor(user.id), groupCall: buildGroupCall() });
-  broadcastLobby();
-  broadcastCalls();
-  broadcastPresence();
+  try {
+    send(ws, { type: 'hello', rooms: await buildLobbyFor(user.id), groupCall: buildGroupCall() });
+    await broadcastLobby();
+    broadcastCalls();
+    await broadcastPresence();
+  } catch (error) {
+    // A database hiccup during connect must not take the whole server down.
+    logger.error('realtime.connect_error', { userId: user.id }, error);
+  }
 });
 
-server.on('upgrade', (req, socket, head) => {
+server.on('upgrade', async (req, socket, head) => {
   let pathname;
   try {
     pathname = new URL(req.url, 'http://localhost').pathname;
@@ -3554,7 +3565,14 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
 
-  const auth = currentAuth(req);
+  let auth;
+  try {
+    auth = await currentAuth(req);
+  } catch (error) {
+    logger.error('realtime.auth_error', {}, error);
+    socket.destroy();
+    return;
+  }
   if (!auth || auth.suspended) {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     socket.destroy();
@@ -3565,17 +3583,20 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 const heartbeat = setInterval(() => {
+  heartbeatTick().catch((error) => logger.error('realtime.heartbeat_error', {}, error));
+}, 30_000);
+async function heartbeatTick() {
   let pruned = false;
   for (const [userId, detached] of detachedStatusByUser) {
     if (Date.now() > detached.expiresAt) {
       detachedStatusByUser.delete(userId);
       pruned = true;
-      if (detached.roomId != null) broadcastRoomState(detached.roomId);
+      if (detached.roomId != null) await broadcastRoomState(detached.roomId);
     }
   }
   if (pruned) {
-    broadcastLobby();
-    broadcastPresence();
+    await broadcastLobby();
+    await broadcastPresence();
   }
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
@@ -3585,7 +3606,7 @@ const heartbeat = setInterval(() => {
     ws.isAlive = false;
     ws.ping();
   }
-}, 30_000);
+}
 
 wss.on('close', () => clearInterval(heartbeat));
 
@@ -3643,14 +3664,14 @@ async function bootstrapAdmin() {
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
   for (const username of names) {
-    const existing = store.getUserByUsername(username);
+    const existing = await store.getUserByUsername(username);
     if (!existing) continue;
     if (existing.role === 'admin') continue;
     // Never promote an account just because its username was listed: anyone
     // could register that name before the operator configures the server.
     // Promotion needs proof — the account password must match ADMIN_PASSWORD.
     if (adminPassword && existing.password_hash && await verifyPassword(adminPassword, existing.password_hash)) {
-      store.setUserRole(existing.id, 'admin');
+      await store.setUserRole(existing.id, 'admin');
       logger.info('admin.promoted', { username });
     } else {
       logger.warn('admin.promotion_refused', { username });
@@ -3661,19 +3682,19 @@ async function bootstrapAdmin() {
     if (!/^[a-z0-9_]{3,20}$/.test(adminUsername)) {
       logger.warn('admin.bootstrap_invalid_username');
     } else {
-      const existing = store.getUserByUsername(adminUsername);
+      const existing = await store.getUserByUsername(adminUsername);
       if (!existing) {
-        const created = store.createUser({
+        const created = await store.createUser({
           username: adminUsername,
           displayName: 'Administrator',
           passwordHash: await hashPassword(adminPassword),
         });
-        store.setUserRole(created.id, 'admin');
+        await store.setUserRole(created.id, 'admin');
         logger.info('admin.created', { username: adminUsername });
       } else if (existing.role === 'admin') {
         // Already the bootstrap admin; nothing to do.
       } else if (existing.password_hash && await verifyPassword(adminPassword, existing.password_hash)) {
-        store.setUserRole(existing.id, 'admin');
+        await store.setUserRole(existing.id, 'admin');
         logger.info('admin.promoted', { username: adminUsername });
       } else {
         // The name was registered with a different password. Refuse to hand
@@ -3695,13 +3716,17 @@ if (IS_PRODUCTION && mailer.mode === 'none') {
   logger.warn('mail.provider_missing', { hint: 'Set MAIL_PROVIDER=resend or smtp to send verification and reset emails.' });
 }
 
-store.cleanupExpired();
-const sessionCleanup = setInterval(() => store.cleanupExpired(), 6 * 60 * 60 * 1000);
+await store.cleanupExpired();
+const sessionCleanup = setInterval(() => {
+  store.cleanupExpired().catch((error) => logger.error('cleanup.failed', {}, error));
+}, 6 * 60 * 60 * 1000);
 sessionCleanup.unref?.();
-const timerTick = setInterval(() => advanceAllDueTimers(), 2000);
+const timerTick = setInterval(() => {
+  advanceAllDueTimers().catch((error) => logger.error('timer.tick_failed', {}, error));
+}, 2000);
 timerTick.unref?.();
 // Recover shared timers that finished while the server was down or restarting.
-advanceAllDueTimers();
+await advanceAllDueTimers();
 
 const PID_FILE = path.join(DATA_DIR, 'server.pid');
 const HEARTBEAT_FILE = path.join(DATA_DIR, 'server.heartbeat');

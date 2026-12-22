@@ -6,6 +6,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+if (process.env.DATABASE_URL) {
+  console.error('DATABASE_URL is set: the hosted database is Postgres. Use Neon backups/branches instead of the SQLite scripts.');
+  process.exit(1);
+}
+
+
 const backup = process.argv[2] ? path.resolve(process.argv[2]) : '';
 if (!backup || !fs.existsSync(backup)) {
   console.error('Usage: node scripts/restore-db.mjs path/to/study-backup.db');

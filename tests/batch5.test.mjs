@@ -45,7 +45,7 @@ test('share link is hashed at rest, expires, and is shown only once', async () =
   assert.ok(!JSON.stringify(info.data).includes(token));
 
   const db = new DatabaseSync(srv.dbPath, { readOnly: true });
-  const row = db
+  const row = await db
     .prepare('SELECT share_token, share_token_hash, share_token_expires_at FROM users WHERE id = ?')
     .get(ownerUser.id);
   db.close();
@@ -227,42 +227,42 @@ test('db: unsolicited DM grants no directory visibility; cleanup and busy_timeou
   process.env.DATA_DIR = dataDir;
   try {
     const store = await import('../server/db.js');
-    const victim = store.createUser({
+    const victim = await store.createUser({
       username: 'victim',
       displayName: 'Victim',
       passwordHash: 'salt:hash',
     });
-    const stranger = store.createUser({
+    const stranger = await store.createUser({
       username: 'stranger',
       displayName: 'Stranger',
       passwordHash: 'salt:hash',
     });
-    store.createMessage(stranger.id, { recipientId: victim.id, body: 'hi' });
-    let visible = store.getDirectoryUsersFor(victim.id).map((user) => user.userId);
+    await store.createMessage(stranger.id, { recipientId: victim.id, body: 'hi' });
+    let visible = (await store.getDirectoryUsersFor(victim.id)).map((user) => user.userId);
     assert.ok(!visible.includes(stranger.id), 'one-way DM stays hidden');
 
-    store.createMessage(victim.id, { recipientId: stranger.id, body: 'hello' });
-    visible = store.getDirectoryUsersFor(victim.id).map((user) => user.userId);
+    await store.createMessage(victim.id, { recipientId: stranger.id, body: 'hello' });
+    visible = (await store.getDirectoryUsersFor(victim.id)).map((user) => user.userId);
     assert.ok(visible.includes(stranger.id), 'two-way DM is visible');
 
-    store.blockUser(victim.id, stranger.id);
-    visible = store.getDirectoryUsersFor(victim.id).map((user) => user.userId);
+    await store.blockUser(victim.id, stranger.id);
+    visible = (await store.getDirectoryUsersFor(victim.id)).map((user) => user.userId);
     assert.ok(!visible.includes(stranger.id), 'blocked stays hidden');
 
-    const pragma = store.db.prepare('PRAGMA busy_timeout').get();
+    const pragma = await store.db.prepare('PRAGMA busy_timeout').get();
     assert.equal(Number(Object.values(pragma)[0]), 5000);
 
-    store.createSession('expired-hash', victim.id, Date.now() - 1000);
-    const token = store.ensureShareToken(victim.id);
-    assert.ok(store.getPublicShare(token));
-    store.db
+    await store.createSession('expired-hash', victim.id, Date.now() - 1000);
+    const token = await store.ensureShareToken(victim.id);
+    assert.ok(await store.getPublicShare(token));
+    await store.db
       .prepare('UPDATE users SET share_token_expires_at = ? WHERE id = ?')
       .run(Date.now() - 1000, victim.id);
-    assert.equal(store.getPublicShare(token), null, 'expired share link is dead');
-    const cleaned = store.cleanupExpired();
+    assert.equal(await store.getPublicShare(token), null, 'expired share link is dead');
+    const cleaned = await store.cleanupExpired();
     assert.ok(cleaned.sessions >= 1);
     assert.ok(cleaned.shareTokens >= 1);
-    assert.equal(store.getShareInfo(victim.id).shareEnabled, false);
+    assert.equal((await store.getShareInfo(victim.id)).shareEnabled, false);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
