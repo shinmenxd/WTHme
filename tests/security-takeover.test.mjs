@@ -161,6 +161,6 @@ test('OAuth link wipes a squatter password even after the verify link was clicke
     const ownerLinked = await store.linkOAuth(owner.id, 'google', 'google-owner', 'owner@example.com', null);
     assert.equal(ownerLinked.password_hash, 'newsalt:newhash');
   } finally {
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
 });

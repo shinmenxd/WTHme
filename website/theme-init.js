@@ -1,6 +1,6 @@
 (function () {
   var theme = null;
-  try { theme = localStorage.getItem("wthme-theme"); } catch (e) {}
+  try { theme = localStorage.getItem("wthme-theme"); } catch {}
   if (theme !== "light" && theme !== "dark") {
     theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }

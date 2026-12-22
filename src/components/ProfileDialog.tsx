@@ -76,13 +76,7 @@ function SettingSwitch({
 
 function AppearanceSettings() {
   const { notify } = useStudy();
-  const [section, setSection] = useState<'profile' | 'appearance' | 'privacy' | 'account'>('profile');
   const fileRef = useRef<HTMLInputElement | null>(null);
-
-  const jumpTo = (id: 'profile' | 'appearance' | 'privacy' | 'account') => {
-    setSection(id);
-    document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
   const [background, setBackground] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);

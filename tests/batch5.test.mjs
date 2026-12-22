@@ -264,6 +264,6 @@ test('db: unsolicited DM grants no directory visibility; cleanup and busy_timeou
     assert.ok(cleaned.shareTokens >= 1);
     assert.equal((await store.getShareInfo(victim.id)).shareEnabled, false);
   } finally {
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
 });

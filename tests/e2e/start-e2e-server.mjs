@@ -13,6 +13,7 @@ const child = spawn(process.execPath, ['server/index.js'], {
   env: {
     ...process.env,
     NODE_ENV: 'test',
+    DEV_MAIL_OUTBOX: '1',
     HOST: '127.0.0.1',
     WTHME_PORT: '8791',
     DATA_DIR: dataDir,

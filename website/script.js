@@ -183,7 +183,7 @@
       var meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute("content", theme === "dark" ? "#0c0c0e" : "#fbfbfa");
       if (save) {
-        try { localStorage.setItem("wthme-theme", theme); } catch (e) {}
+        try { localStorage.setItem("wthme-theme", theme); } catch {}
       }
     }
     apply(document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light", false);
@@ -275,6 +275,7 @@
   initThemeToggle();
   initMockTimer();
   initPhysicalHover();
+  detectPlatform();
   /* Default stays Windows, as on the live site; visitor picks macOS/Linux. */
   refreshLatestRelease();
   initHeaderScroll();
@@ -302,7 +303,7 @@
       ta.style.opacity = "0";
       document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand("copy"); } catch (e) {}
+      try { document.execCommand("copy"); } catch {}
       ta.remove();
       show();
     }

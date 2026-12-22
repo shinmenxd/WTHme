@@ -157,6 +157,8 @@ vacuumInto(backup, tempTarget);
 const fd = fs.openSync(tempTarget, 'r');
 try {
   fs.fsyncSync(fd);
+} catch (err) {
+  if (err?.code !== 'EPERM') throw err;
 } finally {
   fs.closeSync(fd);
 }

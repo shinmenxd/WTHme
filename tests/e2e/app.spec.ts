@@ -113,40 +113,44 @@ test('focus timer: presets, edit times, start, pause, resume, skip and early fin
   await expect(page.locator('.stats-card')).toContainText('1');
 });
 
-test('tasks: add, edit title, track time through an early-finished round and mark done', async () => {
-  await page.goto('/');
-  await page.locator('#new-task').fill('Read chapter 1');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.locator('.task-list')).toContainText('Read chapter 1');
+test('tasks: add, edit title, track time through an early-finished round and mark done', async ({ browser }) => {
+  const taskContext = await browser.newContext({ baseURL: BASE, viewport: { width: 1366, height: 900 } });
+  const taskPage = await taskContext.newPage();
+  await taskPage.clock.install();
+  await register(taskPage, 'TaskUser', 'task_e2e');
+  await taskPage.locator('#new-task').fill('Read chapter 1');
+  await taskPage.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(taskPage.locator('.task-list')).toContainText('Read chapter 1');
 
   // Edit the title.
-  await page.getByRole('button', { name: 'Edit title of "Read chapter 1"' }).click();
-  await page.locator('.task-edit-input').fill('Read chapter 2');
-  await page.getByRole('button', { name: 'Save task title' }).click();
-  await expect(page.locator('.task-list')).toContainText('Read chapter 2');
+  await taskPage.getByRole('button', { name: 'Edit title of "Read chapter 1"' }).click();
+  await taskPage.locator('.task-edit-input').fill('Read chapter 2');
+  await taskPage.getByRole('button', { name: 'Save task title' }).click();
+  await expect(taskPage.locator('.task-list')).toContainText('Read chapter 2');
 
   // Pick it as the focus task, run a 5 minute round for 65 seconds, log it.
-  await page.getByRole('button', { name: 'Set "Read chapter 2" as focus task' }).click();
-  await page.getByRole('button', { name: 'Edit timer' }).click();
-  await page.locator('#timer-focus-min').fill('5');
-  await page.getByRole('button', { name: 'Save times' }).click();
-  await page.locator('.timer-main-btn').click();
-  await page.clock.fastForward(65_000);
-  await page.getByRole('button', { name: 'Finish & log' }).click();
+  await taskPage.getByRole('button', { name: 'Set "Read chapter 2" as focus task' }).click();
+  await taskPage.getByRole('button', { name: 'Edit timer' }).click();
+  await taskPage.locator('#timer-focus-min').fill('5');
+  await taskPage.getByRole('button', { name: 'Save times' }).click();
+  await taskPage.locator('.timer-main-btn').click();
+  await taskPage.clock.fastForward(65_000);
+  await taskPage.getByRole('button', { name: 'Finish & log' }).click();
 
-  const row = page.locator('.task-row', { hasText: 'Read chapter 2' });
+  const row = taskPage.locator('.task-row', { hasText: 'Read chapter 2' });
   await expect(row).toContainText('1m tracked');
 
   // Mark done: time stays on the task.
-  await page.getByRole('button', { name: 'Mark "Read chapter 2" as done' }).click();
+  await taskPage.getByRole('button', { name: 'Mark "Read chapter 2" as done' }).click();
   await expect(row).toContainText('Done in 1m');
   await expect(row).toHaveClass(/is-done/);
 
   // Delete a second task.
-  await page.locator('#new-task').fill('Temporary task');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.getByRole('button', { name: 'Delete "Temporary task"' }).click();
-  await expect(page.locator('.task-list')).not.toContainText('Temporary task');
+  await taskPage.locator('#new-task').fill('Temporary task');
+  await taskPage.getByRole('button', { name: 'Add', exact: true }).click();
+  await taskPage.getByRole('button', { name: 'Delete "Temporary task"' }).click();
+  await expect(taskPage.locator('.task-list')).not.toContainText('Temporary task');
+  await taskContext.close();
 });
 
 test('rooms: create a room and join it with a second user', async () => {
@@ -186,6 +190,7 @@ test('private room needs an invite and the shared timer stays in sync', async ()
   expect(inviteUrl).toContain('/invite/');
 
   await bobPage.goto(inviteUrl);
+  await bobPage.getByRole('button', { name: 'Join room' }).click();
   await expect(bobPage).toHaveURL(privateRoomUrl);
   await expect(bobPage.locator('.member-grid')).toContainText('Alice');
   await expect(bobPage.locator('.member-grid')).toContainText('Bob');
@@ -195,7 +200,7 @@ test('private room needs an invite and the shared timer stays in sync', async ()
   await page.locator('.shared-timer-card').getByRole('button', { name: 'Start' }).click();
   await expect(bobPage.locator('.shared-timer-card')).toContainText('Running for everyone');
   await page.locator('.shared-timer-card').getByRole('button', { name: 'Pause' }).click();
-  await expect(bobPage.locator('.shared-timer-card')).toContainText('Paused by the owner');
+  await expect(bobPage.locator('.shared-timer-card')).toContainText('Paused for everyone');
   await page.locator('.shared-timer-card').getByRole('button', { name: 'Resume' }).click();
   await page.locator('.shared-timer-card').getByRole('button', { name: 'Finish' }).click();
   await expect(bobPage.locator('.shared-timer-card')).toContainText('Short break');
@@ -244,6 +249,7 @@ test('account recovery, legal pages and account settings are reachable', async (
   const verifyUrl = verifyText.match(/https?:\/\/[^\s]+verifyEmail=[^\s]+/)?.[0];
   expect(verifyUrl).toBeTruthy();
   await recoveryPage.goto(verifyUrl!);
+  await recoveryPage.getByRole('button', { name: 'Yes, verify my email' }).click();
   await expect(recoveryPage.locator('.topbar')).toBeVisible();
 
   await recoveryPage.getByRole('button', { name: 'Edit your profile' }).click();
@@ -308,8 +314,10 @@ test('learning log: add, edit metadata, immutable time, stats, public link, CV a
   await page.getByRole('button', { name: 'Add to log' }).click();
   await expect(page.locator('.learn-entries')).toContainText('CSS grid');
 
-  // Public link: create it. It no longer makes a tracker token by itself.
+  // Public link: create it (requires re-authentication). It no longer makes a tracker token by itself.
   await page.getByRole('button', { name: 'Create public link' }).click();
+  await page.locator('#reauth-password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   const shareUrl = (await page.locator('.learn-share-card .learn-link-box span').textContent())?.trim() ?? '';
   expect(shareUrl).toContain('/share/');
 
@@ -322,6 +330,8 @@ test('learning log: add, edit metadata, immutable time, stats, public link, CV a
   // Now the tracker token can be made; it is shown once.
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Get my tracker token' }).click();
+  await page.locator('#reauth-password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   const tokenBox = page.locator('.learn-token-box code');
   await expect(tokenBox).not.toHaveText(/^•+$/);
   await expect(page.locator('.learn-token-once')).toContainText('shown only once');

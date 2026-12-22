@@ -190,7 +190,7 @@ test('pre-registered admin username is not promoted on restart', async () => {
       await server.stop();
     }
   } finally {
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
 });
 
@@ -226,6 +226,6 @@ test('OAuth link invalidates a squatter password and email is unique', async () 
     assert.equal(linked.tracker_token_hash, null);
     assert.equal(await store.getUserBySession('session-hash'), undefined);
   } finally {
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
 });
