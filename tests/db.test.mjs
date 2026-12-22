@@ -119,14 +119,18 @@ test('tracker token helpers store only a hash and revoke cleanly', () => {
 test('task time totals, completion and focus-session limits', () => {
   const task = store.createTask(userA.id, 'Chapter 1');
   store.logFocusSession(userA.id, task.id, 120);
-  store.logFocusSession(userA.id, task.id, 85);
-  assert.equal(store.getTask(userA.id, task.id).trackedSeconds, 205);
+  // A second claim over the same minutes is already credited: the union
+  // of intervals counts, not the sum of claims.
+  const overlapping = store.logFocusSession(userA.id, task.id, 85);
+  assert.equal(overlapping.durationSeconds, 0);
+  assert.equal(store.getTask(userA.id, task.id).trackedSeconds, 120);
 
-  // Impossibly large or tiny times are clamped to 1 minute .. 4 hours.
+  // Impossibly large claims clamp to 4 hours, minus minutes already
+  // credited inside that window.
   const huge = store.logFocusSession(userA.id, task.id, 999_999);
-  assert.equal(huge.durationSeconds, 4 * 60 * 60);
+  assert.equal(huge.durationSeconds, 4 * 60 * 60 - 120);
   const tiny = store.logFocusSession(userA.id, null, -50);
-  assert.equal(tiny.durationSeconds, 60);
+  assert.equal(tiny.durationSeconds, 0);
 
   const renamed = store.updateTaskTitle(userA.id, task.id, 'Chapter 1 and 2');
   assert.equal(renamed.title, 'Chapter 1 and 2');

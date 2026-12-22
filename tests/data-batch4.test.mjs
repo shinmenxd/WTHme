@@ -220,7 +220,11 @@ test('future-dated sessions do not count on the leaderboard or summary', async (
 });
 
 test('manual backdating is capped and one day cannot exceed 24 hours', async () => {
-  const ancient = await alice.post('/api/activity', {
+  // Fresh user: the 24h cap now spans focus + learning log, and Alice
+  // already has focus time credited today from earlier tests.
+  const dave = createClient(srv.base);
+  await dave.register('dave4', 'Dave');
+  const ancient = await dave.post('/api/activity', {
     kind: 'tool',
     name: 'OldTool',
     topic: 'topic',
@@ -230,7 +234,7 @@ test('manual backdating is capped and one day cannot exceed 24 hours', async () 
   assert.equal(ancient.status, 400);
 
   const today = new Date().toISOString().slice(0, 10);
-  const first = await alice.post('/api/activity', {
+  const first = await dave.post('/api/activity', {
     kind: 'tool',
     name: 'BigDay',
     topic: 'topic',
@@ -238,7 +242,7 @@ test('manual backdating is capped and one day cannot exceed 24 hours', async () 
     day: today,
   });
   assert.equal(first.status, 201, JSON.stringify(first.data));
-  const second = await alice.post('/api/activity', {
+  const second = await dave.post('/api/activity', {
     kind: 'tool',
     name: 'BigDay',
     topic: 'topic',
@@ -246,7 +250,7 @@ test('manual backdating is capped and one day cannot exceed 24 hours', async () 
     day: today,
   });
   assert.equal(second.status, 201, JSON.stringify(second.data));
-  const third = await alice.post('/api/activity', {
+  const third = await dave.post('/api/activity', {
     kind: 'tool',
     name: 'BigDay',
     topic: 'topic',
@@ -292,6 +296,10 @@ test('restore refuses while the server is running and keeps WAL rows', async () 
   assert.match(refused.stderr, /server is running/i);
 
   fs.rmSync(path.join(dataDir, 'server.pid'));
+  // Server stopped: no process may hold the database open any more
+  // (the restore guard refuses while anyone does). Closing checkpoints
+  // the WAL, so row 42 must still reach the safety copy.
+  current.close();
   const restored = spawnSync(process.execPath, [script, backupPath], { env, encoding: 'utf8' });
   assert.equal(restored.status, 0, restored.stderr);
 
@@ -316,6 +324,5 @@ test('restore refuses while the server is running and keeps WAL rows', async () 
   restoredDb.close();
   assert.deepEqual(restoredIds, [1]);
 
-  current.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

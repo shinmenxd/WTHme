@@ -206,6 +206,14 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const limiters = {
   login: createRateLimiter({ windowMs: 10 * MINUTE, max: 20 }),
+  // Rotating usernames from one address must not burn unbounded scrypt
+  // CPU; the per-IP ceiling is high enough for a shared campus NAT.
+  loginIp: createRateLimiter({ windowMs: 10 * MINUTE, max: 200 }),
+  loginAccount: createRateLimiter({ windowMs: 10 * MINUTE, max: 30 }),
+  reauth: createRateLimiter({ windowMs: 10 * MINUTE, max: 30 }),
+  profileUpdate: createRateLimiter({ windowMs: MINUTE, max: 20 }),
+  privacyUpdate: createRateLimiter({ windowMs: MINUTE, max: 20 }),
+  sessionCreate: createRateLimiter({ windowMs: HOUR, max: 120 }),
   register: createRateLimiter({ windowMs: HOUR, max: 10 }),
   tracker: createRateLimiter({ windowMs: MINUTE, max: 180 }),
   chat: createRateLimiter({ windowMs: 10 * 1000, max: 15 }),
@@ -281,6 +289,11 @@ async function verifyPassword(password, stored) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
+// A well-formed but unmatched hash. Login verifies against this when the
+// username does not exist (or has no password), so response timing does
+// not reveal whether an account exists.
+const DUMMY_PASSWORD_HASH = `${'00'.repeat(16)}:${'00'.repeat(64)}`;
+
 function cleanText(value, maxLength) {
   if (typeof value !== 'string') return '';
   return value.trim().replace(/\s+/g, ' ').slice(0, maxLength);
@@ -331,6 +344,21 @@ function publicUser(row) {
 function avatarRef(userId, avatar) {
   if (typeof avatar !== 'string' || !avatar.startsWith('data:image/')) return avatar ?? null;
   return `/api/avatars/${userId}?v=${sha256(avatar).slice(0, 12)}`;
+}
+
+/** REST list payloads (friends, members, blocks) carry avatar refs too. */
+function withAvatarRef(row) {
+  return row ? { ...row, avatar: avatarRef(row.userId, row.avatar) } : row;
+}
+
+function messageWithAvatarRef(message) {
+  return message
+    ? { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) }
+    : message;
+}
+
+function pageWithAvatarRefs(page) {
+  return { ...page, messages: page.messages.map(messageWithAvatarRef) };
 }
 
 /**
@@ -392,6 +420,7 @@ function suppliedCurrentPassword(req) {
  * accounts must set a password first so there is something to prove.
  */
 async function requireReauth(req, res) {
+  if (tooMany(res, `reauth:${req.user.id}`, limiters.reauth, 'Too many password tries. Please wait and try again.')) return false;
   if (!req.authRow.password_hash) {
     res.status(403).json({
       error: 'Set a password first, then confirm it to continue.',
@@ -647,9 +676,14 @@ app.post('/api/auth/login', async (req, res) => {
   const username = cleanText(req.body?.username, 40).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (tooMany(res, `login:${req.ip || 'unknown'}:${username}`, limiters.login, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
+  if (tooMany(res, `login-ip:${req.ip || 'unknown'}`, limiters.loginIp, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
+  if (username && tooMany(res, `login-account:${username}`, limiters.loginAccount, 'Too many sign-in tries. Please wait 10 minutes and try again.')) return;
   const user = username ? store.getUserByUsername(username) : null;
 
-  if (!user || !(await verifyPassword(password, user.password_hash))) {
+  // Always run one scrypt verify, even for unknown/password-less users,
+  // so timing cannot be used to enumerate accounts.
+  const passwordOk = await verifyPassword(password, user?.password_hash || DUMMY_PASSWORD_HASH);
+  if (!user || !user.password_hash || !passwordOk) {
     return res.status(401).json({ error: 'Username or password is not correct.' });
   }
   if (store.isSuspended(user)) {
@@ -879,6 +913,11 @@ async function exportAccount(req, res) {
   if (!(await requireReauth(req, res))) return;
   const data = store.exportUserData(req.user.id);
   if (!data) return res.status(404).json({ error: 'Account not found.' });
+  // The owner's photo travels once in profile; per-message sender photos
+  // become refs so a long history does not replicate data-URLs.
+  data.messages.authored = data.messages.authored.map(messageWithAvatarRef);
+  data.messages.directMessagesReceived = data.messages.directMessagesReceived.map(messageWithAvatarRef);
+  data.blockedUsers = data.blockedUsers.map(withAvatarRef);
   res.setHeader('Content-Disposition', `attachment; filename="wthme-export-${req.user.username}.json"`);
   res.setHeader('Cache-Control', 'no-store');
   return res.json(data);
@@ -1251,6 +1290,7 @@ app.get('/api/avatars/:userId', requireAuth, (req, res) => {
 /* ------------------------------ profile ------------------------------ */
 
 app.patch('/api/profile', requireAuth, (req, res) => {
+  if (tooMany(res, `profile:${req.user.id}`, limiters.profileUpdate, 'Too many profile updates. Please wait a moment.')) return;
   const current = store.getUserById(req.user.id);
   if (!current) return res.status(401).json({ error: 'Please sign in.' });
 
@@ -1318,6 +1358,7 @@ app.patch('/api/profile', requireAuth, (req, res) => {
  * sharing stay off until the user explicitly allows them here.
  */
 app.patch('/api/account/privacy', requireAuth, (req, res) => {
+  if (tooMany(res, `privacy:${req.user.id}`, limiters.privacyUpdate, 'Too many updates. Please wait a moment.')) return;
   const input = {};
   for (const field of ['autoTracking', 'shareActivity', 'soundsEnabled']) {
     if (req.body?.[field] !== undefined) {
@@ -1401,6 +1442,7 @@ app.delete('/api/tasks/:id', requireAuth, (req, res) => {
 /* --------------------------- focus sessions -------------------------- */
 
 app.post('/api/sessions', requireAuth, (req, res) => {
+  if (tooMany(res, `session:${req.user.id}`, limiters.sessionCreate, 'Too many sessions logged. Please wait and try again.')) return;
   let seconds;
   if (req.body?.durationSeconds != null) {
     const value = Number(req.body.durationSeconds);
@@ -1466,7 +1508,12 @@ function notifyFriendsUpdate(...userIds) {
 }
 
 app.get('/api/friends', requireAuth, (req, res) => {
-  res.json(store.listFriends(req.user.id));
+  const data = store.listFriends(req.user.id);
+  res.json({
+    friends: data.friends.map(withAvatarRef),
+    incoming: data.incoming.map(withAvatarRef),
+    outgoing: data.outgoing.map(withAvatarRef),
+  });
 });
 
 app.post('/api/friends/request', requireAuth, (req, res) => {
@@ -1507,7 +1554,7 @@ app.delete('/api/friends/:userId', requireAuth, (req, res) => {
 /* ----------------------- blocks, reports, moderation ----------------- */
 
 app.get('/api/blocks', requireAuth, (req, res) => {
-  res.json({ blocked: store.listBlockedUsers(req.user.id) });
+  res.json({ blocked: store.listBlockedUsers(req.user.id).map(withAvatarRef) });
 });
 
 app.post('/api/blocks', requireAuth, (req, res) => {
@@ -1518,7 +1565,11 @@ app.post('/api/blocks', requireAuth, (req, res) => {
   if (!store.getUserById(targetId)) return res.status(404).json({ error: 'That person no longer has an account.' });
   store.blockUser(req.user.id, targetId);
   endDmCallBetween(req.user.id, targetId);
+  severRoomVoiceBetween(req.user.id, targetId);
   broadcastPresence();
+  broadcastLobby();
+  const client = clientsByUser.get(req.user.id);
+  if (client?.roomId != null) broadcastRoomState(client.roomId);
   return res.json({ ok: true });
 });
 
@@ -1759,7 +1810,7 @@ app.get('/api/chat/messages', requireAuth, (req, res) => {
   if (store.isBlockedBetween(req.user.id, recipientId)) {
     return res.status(403).json({ error: 'You cannot message this person.' });
   }
-  return res.json(store.listDmMessages(req.user.id, recipientId, req.query.limit, req.query.beforeId));
+  return res.json(pageWithAvatarRefs(store.listDmMessages(req.user.id, recipientId, req.query.limit, req.query.beforeId)));
 });
 
 /* ------------------------------- rooms ------------------------------- */
@@ -1802,7 +1853,7 @@ app.get('/api/rooms/:id', requireAuth, (req, res) => {
   const payload = { ...room, role: membership?.role ?? null, isMember: Boolean(membership) };
   if (membership) {
     const includeBanned = membership.role === 'owner' || membership.role === 'moderator';
-    payload.members = store.listRoomMembers(roomId, { includeBanned });
+    payload.members = store.listRoomMembers(roomId, { includeBanned }).map(withAvatarRef);
   }
   return res.json({ room: payload });
 });
@@ -1901,7 +1952,7 @@ app.get('/api/rooms/:id/members', requireAuth, (req, res) => {
   const access = roomForMember(roomId, req.user.id, res);
   if (!access) return;
   const includeBanned = ['owner', 'moderator'].includes(access.membership.role);
-  return res.json({ members: store.listRoomMembers(roomId, { includeBanned }) });
+  return res.json({ members: store.listRoomMembers(roomId, { includeBanned }).map(withAvatarRef) });
 });
 
 app.patch('/api/rooms/:id/members/:userId', requireAuth, (req, res) => {
@@ -2073,7 +2124,7 @@ app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
   if (tooMany(res, `room-msgs:${req.user.id}`, limiters.roomMessages, 'Too many requests. Please wait a moment.')) return;
   const access = roomForMember(roomId, req.user.id, res);
   if (!access) return;
-  return res.json(store.listRoomMessages(roomId, req.query.limit, req.query.beforeId));
+  return res.json(pageWithAvatarRefs(store.listRoomMessages(roomId, req.query.limit, req.query.beforeId)));
 });
 
 /* ----------------------------- learning log -------------------------- */
@@ -2125,7 +2176,8 @@ app.post('/api/activity', requireAuth, (req, res) => {
     }
     day = parsed;
   }
-  const dayTotal = store.activitySecondsOnDay(req.user.id, day);
+  // The 24-hour cap spans every source, focus sessions included.
+  const dayTotal = store.activitySecondsOnDay(req.user.id, day) + store.focusSecondsOnDay(req.user.id, day);
   if (dayTotal + minutes * 60 > 24 * 60 * 60) {
     return res.status(400).json({ error: 'That would put more than 24 hours on one day.' });
   }
@@ -2351,6 +2403,19 @@ app.post('/api/tracker/activity', (req, res) => {
       continue;
     }
 
+    // A day cannot be credited past 24 hours across focus + learning log.
+    const entryDay = store.dayKey(new Date(startMs), userTz);
+    const dayCredited =
+      store.activitySecondsOnDay(user.id, entryDay) + store.focusSecondsOnDay(user.id, entryDay);
+    if (dayCredited + rawSeconds > 24 * 60 * 60) {
+      rawSeconds = 24 * 60 * 60 - dayCredited;
+      if (rawSeconds < 5) {
+        skipped += 1;
+        continue;
+      }
+      startMs = endMs - rawSeconds * 1000;
+    }
+
     const entry = store.createActivity(user.id, {
       kind,
       name,
@@ -2400,9 +2465,31 @@ app.get('/api/public/share/:token', (req, res, next) => {
   if (tooMany(res, `share:${req.ip || 'unknown'}`, limiters.publicShare, 'Too many requests. Please wait a moment.')) return;
   return next();
 }, (req, res) => {
-  const data = store.getPublicShare(String(req.params.token));
+  const token = String(req.params.token);
+  const data = store.getPublicShare(token);
   if (!data) return res.status(404).json({ error: 'This stats link is not active.' });
+  // Uploaded photos are referenced, not embedded; the token-scoped route
+  // below serves the image to whoever holds this share link.
+  if (typeof data.profile.avatar === 'string' && data.profile.avatar.startsWith('data:image/')) {
+    data.profile.avatar = `/api/public/share/${encodeURIComponent(token)}/avatar?v=${sha256(data.profile.avatar).slice(0, 12)}`;
+  }
   return res.json(data);
+});
+
+app.get('/api/public/share/:token/avatar', (req, res) => {
+  if (tooMany(res, `share:${req.ip || 'unknown'}`, limiters.publicShare, 'Too many requests. Please wait a moment.')) return;
+  const avatar = store.getPublicShareAvatar(String(req.params.token));
+  const match =
+    typeof avatar === 'string'
+      ? /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(avatar)
+      : null;
+  if (!match) return res.status(404).json({ error: 'Not found.' });
+  const etag = `"${sha256(avatar).slice(0, 32)}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  res.setHeader('Content-Type', match[1]);
+  return res.send(Buffer.from(match[2], 'base64'));
 });
 
 /* ------------------------- health and readiness ---------------------- */
@@ -2645,9 +2732,17 @@ function updateConnectedProfile(user) {
     client.displayName = user.displayName;
     client.avatar = user.avatar;
     if (user.shareActivity !== undefined) client.shareActivity = user.shareActivity === true;
-    if (client.roomId != null) broadcastRoomState(client.roomId);
-    broadcastLobby();
-    broadcastPresence();
+    // Coalesce the fan-out: a burst of profile saves produces one lobby /
+    // presence / room broadcast with the latest state, not one per save.
+    if (client.profileBroadcastTimer) return;
+    client.profileBroadcastTimer = setTimeout(() => {
+      client.profileBroadcastTimer = null;
+      if (client.closed) return;
+      if (client.roomId != null) broadcastRoomState(client.roomId);
+      broadcastLobby();
+      broadcastPresence();
+    }, 200);
+    client.profileBroadcastTimer.unref?.();
   }
 }
 
@@ -2698,6 +2793,20 @@ function endDmCallBetween(userId, otherId) {
   afterCallChange(mine ?? theirs);
 }
 
+/**
+ * Blocking someone you share a room call with severs that pair at once:
+ * each client is told the other left the call, so their peer connection
+ * closes, while both stay in the call with everyone else.
+ */
+function severRoomVoiceBetween(userId, otherId) {
+  const mine = clientsByUser.get(userId);
+  const theirs = clientsByUser.get(otherId);
+  if (!mine || !theirs || mine.callKey == null || mine.callKey !== theirs.callKey) return;
+  if (!mine.callKey.startsWith('room:')) return;
+  send(mine.ws, { type: 'voice.peer-left', userId: otherId });
+  send(theirs.ws, { type: 'voice.peer-left', userId });
+}
+
 function afterCallChange(client) {
   if (client.roomId != null) broadcastRoomState(client.roomId);
   broadcastLobby();
@@ -2732,6 +2841,10 @@ function cleanupClient(client) {
     clearTimeout(client.statusBroadcastTimer);
     client.statusBroadcastTimer = null;
   }
+  if (client.profileBroadcastTimer) {
+    clearTimeout(client.profileBroadcastTimer);
+    client.profileBroadcastTimer = null;
+  }
   // Keep a running watch visible to the room after the tab/app closes.
   // Skipped when a newer tab replaced this connection (it re-sends status).
   const replaced = clientsByUser.get(client.userId) !== client;
@@ -2764,7 +2877,8 @@ function forwardSignal(client, msg, target) {
     !target ||
     target.userId === client.userId ||
     client.callKey == null ||
-    client.callKey !== target.callKey
+    client.callKey !== target.callKey ||
+    store.isBlockedBetween(client.userId, target.userId)
   ) {
     return;
   }
@@ -3155,13 +3269,17 @@ function handleMessage(client, raw) {
         presence = new Map();
         callPresence.set(key, presence);
       }
-      const existingPeers = [...presence.values()].map(publicPeer);
+      // Blocked pairs never see, hear, or signal each other in a room
+      // call; each still talks to everyone else in the room.
+      const existingPeers = [...presence.values()]
+        .filter((other) => !store.isBlockedBetween(client.userId, other.userId))
+        .map(publicPeer);
       presence.set(client.userId, client);
       client.callKey = key;
 
       send(client.ws, { type: 'voice.joined', peers: existingPeers, key });
       for (const other of presence.values()) {
-        if (other.userId !== client.userId) {
+        if (other.userId !== client.userId && !store.isBlockedBetween(client.userId, other.userId)) {
           send(other.ws, { type: 'voice.peer-joined', peer: publicPeer(client) });
         }
       }
@@ -3197,7 +3315,7 @@ function handleMessage(client, raw) {
       const presence = callPresence.get(client.callKey);
       if (presence) {
         for (const other of presence.values()) {
-          if (other.userId !== client.userId) {
+          if (other.userId !== client.userId && !store.isBlockedBetween(client.userId, other.userId)) {
             send(other.ws, { type: 'voice.speaking', userId: client.userId, speaking });
           }
         }
@@ -3586,6 +3704,15 @@ timerTick.unref?.();
 advanceAllDueTimers();
 
 const PID_FILE = path.join(DATA_DIR, 'server.pid');
+const HEARTBEAT_FILE = path.join(DATA_DIR, 'server.heartbeat');
+function writeHeartbeat() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(HEARTBEAT_FILE, String(Date.now()));
+  } catch {
+    // Only guards the restore script; never block the server.
+  }
+}
 server.listen(PORT, HOST, () => {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -3593,6 +3720,11 @@ server.listen(PORT, HOST, () => {
   } catch {
     // The pid file only guards the restore script; never block startup.
   }
+  // Fresh heartbeat = a live server holds this database, even if someone
+  // deletes server.pid. The restore script refuses on a fresh heartbeat.
+  writeHeartbeat();
+  const heartbeat = setInterval(writeHeartbeat, 5000);
+  heartbeat.unref?.();
   logger.info('server.started', {
     url: `http://${HOST}:${PORT}`,
     production: IS_PRODUCTION,
@@ -3607,6 +3739,7 @@ server.listen(PORT, HOST, () => {
 function shutdown() {
   try {
     fs.rmSync(PID_FILE, { force: true });
+    fs.rmSync(HEARTBEAT_FILE, { force: true });
   } catch {
     // Ignore: a stale pid file is detected by the restore script.
   }

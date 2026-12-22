@@ -300,6 +300,10 @@ ensureColumn('sessions', 'last_seen_at', 'TEXT');
 ensureColumn('focus_sessions', 'duration_seconds', 'INTEGER NOT NULL DEFAULT 1500');
 ensureColumn('focus_sessions', 'idem_key', 'TEXT');
 ensureColumn('focus_sessions', 'room_id', 'INTEGER REFERENCES rooms(id) ON DELETE SET NULL');
+// Actual credited interval start. Older rows have NULL and their start is
+// derived as ended_at - duration_seconds. Overlap checks use this so the
+// same minutes cannot be credited twice (personal + stopwatch + room).
+ensureColumn('focus_sessions', 'started_at', 'TEXT');
 
 ensureColumn('rooms', 'visibility', "TEXT NOT NULL DEFAULT 'public'");
 ensureColumn('rooms', 'owner_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
@@ -1051,47 +1055,134 @@ export function removeTask(userId, taskId) {
 
 /* --------------------------- focus sessions -------------------------- */
 
+export function focusSecondsOnDay(userId, day) {
+  const row = db
+    .prepare(
+      'SELECT COALESCE(SUM(duration_seconds), 0) AS seconds FROM focus_sessions WHERE user_id = ? AND day = ?',
+    )
+    .get(userId, day);
+  return Number(row.seconds);
+}
+
+/**
+ * Credit focus time as the union of intervals, never the sum of claims.
+ * A session claims [endedAt - duration, endedAt]; any part already
+ * credited (personal timer, stopwatch, or room round over the same
+ * minutes) is subtracted, so instant repeat submissions farm nothing and
+ * overlapping timers cannot double/triple-count. The credited remainder
+ * is stored as one row per disjoint segment with its real start, and a
+ * day can never be credited past 24 hours across focus + learning log.
+ */
 export function logFocusSession(userId, taskId, durationSeconds, endedAt = new Date(), options = {}) {
   const seconds = Math.min(4 * 60 * 60, Math.max(60, Math.round(durationSeconds)));
-  const minutes = Math.max(1, Math.round(seconds / 60));
   const tz = normalizeTimeZone(options.timeZone) || userTimeZone(userId);
   const idemKey = options.idemKey || null;
-  if (idemKey) {
-    const existing = db
-      .prepare('SELECT * FROM focus_sessions WHERE user_id = ? AND idem_key = ?')
-      .get(userId, idemKey);
-    if (existing) {
+  return transaction(() => {
+    if (idemKey) {
+      const existing = db
+        .prepare('SELECT * FROM focus_sessions WHERE user_id = ? AND idem_key = ?')
+        .get(userId, idemKey);
+      if (existing) {
+        return {
+          id: Number(existing.id),
+          durationSeconds: Number(existing.duration_seconds),
+          durationMinutes: Number(existing.duration_minutes),
+          endedAt: existing.ended_at,
+          inserted: false,
+        };
+      }
+    }
+
+    const endMs = endedAt.getTime();
+    const startMs = endMs - seconds * 1000;
+    let segments = [[startMs, endMs]];
+    const overlapping = db
+      .prepare(
+        `SELECT id, started_at, ended_at, duration_seconds FROM focus_sessions
+         WHERE user_id = ? AND ended_at > ? AND (started_at IS NULL OR started_at < ?)
+         ORDER BY ended_at ASC`,
+      )
+      .all(userId, new Date(startMs).toISOString(), endedAt.toISOString());
+    let firstOverlapId = null;
+    for (const row of overlapping) {
+      const rowEnd = new Date(row.ended_at).getTime();
+      const rowStart = row.started_at
+        ? new Date(row.started_at).getTime()
+        : rowEnd - Number(row.duration_seconds) * 1000;
+      if (!(rowEnd > startMs && rowStart < endMs)) continue;
+      if (firstOverlapId == null) firstOverlapId = Number(row.id);
+      const next = [];
+      for (const [segStart, segEnd] of segments) {
+        if (rowEnd <= segStart || rowStart >= segEnd) {
+          next.push([segStart, segEnd]);
+          continue;
+        }
+        if (rowStart > segStart) next.push([segStart, rowStart]);
+        if (rowEnd < segEnd) next.push([rowEnd, segEnd]);
+      }
+      segments = next;
+      if (segments.length === 0) break;
+    }
+
+    // 24-hour day cap across every source: focus already credited today
+    // plus learning-log entries (manual and tracker) on the same day.
+    const day = dayKeyInTimeZone(endedAt, tz);
+    const alreadyCredited = focusSecondsOnDay(userId, day) + activitySecondsOnDay(userId, day);
+    let remainingMs = Math.max(0, 24 * 60 * 60 * 1000 - alreadyCredited * 1000);
+    const creditedSegments = [];
+    for (const [segStart, segEnd] of segments) {
+      if (remainingMs <= 0) break;
+      const takeMs = Math.min(segEnd - segStart, remainingMs);
+      if (takeMs < 1000) continue;
+      creditedSegments.push([segStart, segStart + takeMs]);
+      remainingMs -= takeMs;
+    }
+
+    const creditedSeconds = creditedSegments.reduce(
+      (sum, [segStart, segEnd]) => sum + Math.round((segEnd - segStart) / 1000),
+      0,
+    );
+    if (creditedSeconds <= 0) {
       return {
-        id: Number(existing.id),
-        durationSeconds: Number(existing.duration_seconds),
-        durationMinutes: Number(existing.duration_minutes),
-        endedAt: existing.ended_at,
+        id: firstOverlapId,
+        durationSeconds: 0,
+        durationMinutes: 0,
+        endedAt: endedAt.toISOString(),
         inserted: false,
+        overlap: true,
       };
     }
-  }
-  const info = db
-    .prepare(
-      `INSERT INTO focus_sessions (user_id, task_id, duration_minutes, duration_seconds, ended_at, day, idem_key, room_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      userId,
-      taskId ?? null,
-      minutes,
-      seconds,
-      endedAt.toISOString(),
-      dayKeyInTimeZone(endedAt, tz),
-      idemKey,
-      options.roomId ?? null,
-    );
-  return {
-    id: Number(info.lastInsertRowid),
-    durationSeconds: seconds,
-    durationMinutes: minutes,
-    endedAt: endedAt.toISOString(),
-    inserted: true,
-  };
+
+    let firstId = null;
+    creditedSegments.forEach(([segStart, segEnd], index) => {
+      const segSeconds = Math.round((segEnd - segStart) / 1000);
+      const info = db
+        .prepare(
+          `INSERT INTO focus_sessions (user_id, task_id, duration_minutes, duration_seconds, ended_at, day, idem_key, room_id, started_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          userId,
+          taskId ?? null,
+          Math.max(1, Math.round(segSeconds / 60)),
+          segSeconds,
+          new Date(segEnd).toISOString(),
+          dayKeyInTimeZone(new Date(segEnd), tz),
+          index === 0 ? idemKey : null,
+          options.roomId ?? null,
+          new Date(segStart).toISOString(),
+        );
+      if (firstId == null) firstId = Number(info.lastInsertRowid);
+    });
+    return {
+      id: firstId,
+      durationSeconds: creditedSeconds,
+      durationMinutes: Math.max(1, Math.round(creditedSeconds / 60)),
+      endedAt: endedAt.toISOString(),
+      inserted: true,
+      overlap: creditedSeconds < seconds,
+    };
+  });
 }
 
 export function getStreak(userId, now = new Date(), timeZone = null) {
@@ -2104,6 +2195,20 @@ export function recordTrackerEvent({ userId, activityId, source, name, startedAt
   );
 }
 
+/** Avatar for an active public share link, served by the share route. */
+export function getPublicShareAvatar(token, now = new Date()) {
+  if (typeof token !== 'string' || token.length < 8) return null;
+  const user = db
+    .prepare(
+      `SELECT avatar FROM users
+       WHERE share_token_hash = ?
+         AND (share_token_expires_at IS NULL OR share_token_expires_at > ?)
+         AND (suspended_until IS NULL OR suspended_until <= ?)`,
+    )
+    .get(sha256Hex(token), now.getTime(), now.toISOString());
+  return user?.avatar ?? null;
+}
+
 export function getPublicShare(token, now = new Date()) {
   if (typeof token !== 'string' || token.length < 8) return null;
   const user = db
@@ -2639,6 +2744,9 @@ export function exportUserData(userId) {
       id: Number(user.id),
       username: user.username,
       displayName: user.display_name,
+      // The photo is included once, here; message entries reference the
+      // sender instead of embedding the data-URL in every message.
+      avatar: user.avatar ?? null,
       email: user.email ?? null,
       emailVerified: Boolean(user.email_verified),
       timezone: user.timezone,

@@ -385,10 +385,12 @@ test('tasks: add, rename, done, tracked time, isolation and limits', async () =>
   const tasks = (await carol.get('/api/tasks')).data.tasks;
   assert.equal(tasks.find((task) => task.id === taskId).trackedSeconds, 137);
 
-  // Another round adds up.
-  await carol.post('/api/sessions', { durationSeconds: 63, taskId });
+  // An instant second claim over the same minutes adds nothing: those
+  // minutes are already credited (anti-farming union of intervals).
+  const again = await carol.post('/api/sessions', { durationSeconds: 63, taskId });
+  assert.equal(again.data.session.durationSeconds, 0);
   const tasks2 = (await carol.get('/api/tasks')).data.tasks;
-  assert.equal(tasks2.find((task) => task.id === taskId).trackedSeconds, 200);
+  assert.equal(tasks2.find((task) => task.id === taskId).trackedSeconds, 137);
 
   // Impractical or negative focus entries are rejected.
   assert.equal((await carol.post('/api/sessions', { durationSeconds: 10 })).status, 400);
@@ -399,11 +401,11 @@ test('tasks: add, rename, done, tracked time, isolation and limits', async () =>
   const done = await carol.patch(`/api/tasks/${taskId}`, { done: true });
   assert.equal(done.status, 200);
   assert.equal(done.data.task.done, true);
-  assert.equal(done.data.task.trackedSeconds, 200);
+  assert.equal(done.data.task.trackedSeconds, 137);
 
   const board = await carol.get('/api/leaderboard?range=today');
   const row = board.data.rows.find((item) => item.isMe);
-  assert.ok(row.focusSeconds >= 200);
+  assert.ok(row.focusSeconds >= 137);
   assert.ok(row.tasksDone >= 1);
 
   const removed = await carol.del(`/api/tasks/${taskId}`);
