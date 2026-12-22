@@ -1,7 +1,7 @@
-/* Local copies of the exact live-site fonts, for offline preview rendering.
-   Live loads Ranade from Fontshare and Plus Jakarta Sans from Google Fonts.
+/* Self-hosted Ranade + Plus Jakarta Sans (same files the website uses),
+   so the app CSP can keep font-src 'self' and no font CDN is contacted.
    Ranade ships 400/500/700 only; headings ask for 600 and the browser
-   picks 700, same as on the live site. */
+   picks 700, same as before. */
 @font-face {
   font-family: 'Ranade';
   src: url('ranade-400.woff2') format('woff2');

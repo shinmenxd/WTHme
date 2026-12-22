@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Camera, ImagePlus, LoaderCircle, Trash2, X } from 'lucide-react';
@@ -428,6 +429,7 @@ function AccountSettings() {
 }
 
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
+  const dialogRef = useDialogFocus<HTMLElement>();
   const { user, updateProfile } = useAuth();
   const { notify } = useStudy();
   const [section, setSection] = useState<'profile' | 'appearance' | 'privacy' | 'account'>('profile');
@@ -512,6 +514,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
       }}
     >
       <section
+        ref={dialogRef}
         className="profile-dialog glass-panel"
         role="dialog"
         aria-modal="true"

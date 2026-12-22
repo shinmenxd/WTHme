@@ -222,7 +222,7 @@ test('OAuth link invalidates a squatter password and email is unique', async () 
     const linked = store.linkOAuth(squatter.id, 'google', 'google-123', 'victim@example.com', null);
     assert.equal(linked.email_verified, 1);
     assert.equal(linked.password_hash, '');
-    assert.equal(linked.share_token, null);
+    assert.equal(linked.share_token_hash, null);
     assert.equal(linked.tracker_token_hash, null);
     assert.equal(store.getUserBySession('session-hash'), undefined);
   } finally {

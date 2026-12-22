@@ -57,6 +57,8 @@ export function ComparePage() {
   const [range, setRange] = useState<Range>('week');
   const [metric, setMetric] = useState<'focus' | 'tasks'>('focus');
   const [rows, setRows] = useState<LeaderboardRow[]>([]);
+  const [me, setMe] = useState<LeaderboardRow | null>(null);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -70,7 +72,11 @@ export function ComparePage() {
     api
       .leaderboard(range)
       .then((result) => {
-        if (!cancelled) setRows(result.rows);
+        if (!cancelled) {
+          setRows(result.rows);
+          setMe(result.me);
+          setTotal(result.total);
+        }
       })
       .catch((caught: unknown) => {
         if (cancelled) return;
@@ -87,7 +93,7 @@ export function ComparePage() {
     };
   }, [range, lastCompletedAt, reloadKey, notify]);
 
-  const you = rows.find((row) => row.isMe) ?? null;
+  const you = me ?? rows.find((row) => row.isMe) ?? null;
   const leader = rows[0] ?? null;
   const hasActivity = rows.some((row) => row.focusSeconds > 0 || row.tasksDone > 0);
   const maxFocus = Math.max(1, ...rows.map((row) => row.focusSeconds));
@@ -176,9 +182,9 @@ export function ComparePage() {
           ) : (
             <>
               <div className="compare-rank">
-                <span className="compare-rank-number">#{you.rank}</span>
+                <span className="compare-rank-number">{you.rank ? `#${you.rank}` : 'Hidden'}</span>
                 <span className="compare-rank-of">
-                  of {rows.length} {plural(rows.length, 'friend')}
+                  of {total || rows.length} {plural(total || rows.length, 'friend')}
                 </span>
               </div>
               <div className="compare-you-rows">
@@ -239,7 +245,7 @@ export function ComparePage() {
                   row.focusSeconds > 0 ? Math.max(4, Math.round((row.focusSeconds / maxFocus) * 100)) : 0;
                 return (
                   <li key={row.userId} className={`leader-row${row.isMe ? ' is-me' : ''}`}>
-                    <span className={`leader-rank rank-${row.rank <= 3 ? row.rank : 'other'}`}>
+                    <span className={`leader-rank rank-${(row.rank ?? 99) <= 3 ? row.rank : 'other'}`}>
                       {row.rank}
                     </span>
                     <Avatar

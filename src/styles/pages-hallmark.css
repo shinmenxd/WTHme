@@ -561,3 +561,28 @@ html[data-theme='dark'] .page-learning .quick-min-btn {
     transform: none !important;
   }
 }
+
+/* Older-history button sits centred above the message list. */
+.load-older-btn {
+  align-self: center;
+  margin: 0 auto 10px;
+}
+
+/* Comfortable touch targets on coarse pointers (phones/tablets). */
+@media (pointer: coarse) {
+  .btn,
+  .icon-btn,
+  .modal-close,
+  .message-report,
+  .learn-text-btn,
+  .nav-link,
+  select.text-input,
+  input.text-input {
+    min-height: 40px;
+  }
+  .icon-btn,
+  .modal-close,
+  .message-report {
+    min-width: 40px;
+  }
+}

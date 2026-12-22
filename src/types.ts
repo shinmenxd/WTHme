@@ -54,7 +54,8 @@ export type DailyStat = {
 export type Range = 'today' | 'week' | 'all';
 
 export type LeaderboardRow = {
-  rank: number;
+  rank: number | null;
+  hidden?: boolean;
   userId: number;
   username: string;
   displayName: string;
@@ -244,7 +245,10 @@ export type ActivitySummary = {
 };
 
 export type ShareInfo = {
+  /** Plain-text link token, only present right after it is created. */
   shareToken: string | null;
+  shareEnabled?: boolean;
+  shareExpiresAt?: number | null;
   trackerTokenSet: boolean;
   /** Plain-text token. Only present right after it was made, never on reload. */
   trackerToken?: string | null;

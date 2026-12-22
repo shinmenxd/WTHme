@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { LoaderCircle, X } from 'lucide-react';
@@ -43,6 +44,7 @@ export function useReauthPrompt() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useDialogFocus<HTMLElement>(Boolean(pending), 'input');
 
   const hasPassword = user?.hasPassword !== false;
 
@@ -139,6 +141,7 @@ export function useReauthPrompt() {
       }}
     >
       <section
+        ref={dialogRef}
         className="profile-dialog glass-panel"
         role="dialog"
         aria-modal="true"

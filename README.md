@@ -12,7 +12,7 @@ One-tap **Special Focus Mode** to silence distractions, live study rooms with vo
 ![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=black)
 
 **[Download the desktop app](https://github.com/shinmenxd/WTHme/releases/latest)**
-· [Website](https://shinmenxd.github.io/WTHme/)
+· [Website](https://wthme.vercel.app/)
 · [Run it yourself](#run-it-yourself)
 · [Deploy a shared server](#deploy-a-shared-server)
 · [Report a bug](https://github.com/shinmenxd/WTHme/issues)

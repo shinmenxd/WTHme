@@ -22,6 +22,10 @@ fs.mkdirSync(dataDir, { recursive: true });
 export const db = new DatabaseSync(path.join(dataDir, 'study.db'));
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
+// Wait briefly for a concurrent writer instead of failing instantly with
+// "database is locked" (tracker ingest + web requests share one file).
+db.exec('PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA synchronous = NORMAL;');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -226,12 +230,32 @@ function ensureColumn(table, column, definition) {
   if (!columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
+/** Run multi-write work atomically; nested calls join the outer transaction. */
+let transactionDepth = 0;
+export function transaction(work) {
+  if (transactionDepth > 0) return work();
+  db.exec('BEGIN IMMEDIATE');
+  transactionDepth += 1;
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+    throw error;
+  } finally {
+    transactionDepth -= 1;
+  }
+}
+
 ensureColumn('users', 'avatar', 'TEXT');
 ensureColumn('users', 'email', 'TEXT');
 ensureColumn('users', 'google_id', 'TEXT');
 ensureColumn('users', 'github_id', 'TEXT');
 ensureColumn('users', 'discord_id', 'TEXT');
 ensureColumn('users', 'share_token', 'TEXT');
+ensureColumn('users', 'share_token_hash', 'TEXT');
+ensureColumn('users', 'share_token_expires_at', 'INTEGER');
 ensureColumn('users', 'tracker_token', 'TEXT');
 ensureColumn('users', 'tracker_token_hash', 'TEXT');
 ensureColumn('users', 'hide_from_compare', 'INTEGER NOT NULL DEFAULT 0');
@@ -279,6 +303,9 @@ ensureColumn('messages', 'deleted_at', 'TEXT');
 ensureColumn('messages', 'deleted_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
 ensureColumn('room_timer_participants', 'present_ms', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('room_timer_participants', 'segment_started_elapsed_ms', 'INTEGER');
+// 1 = row exists only to record a ban of a non-member; unbanning must
+// delete it again instead of silently granting room membership.
+ensureColumn('room_members', 'ban_only', 'INTEGER NOT NULL DEFAULT 0');
 
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
@@ -305,6 +332,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_room_invites_room ON room_invites(room_id);
   CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON user_blocks(blocked_id);
   CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_share_token_hash ON users(share_token_hash) WHERE share_token_hash IS NOT NULL;
 `);
 
 // One account per email address (case-insensitive). Older databases could
@@ -358,6 +386,58 @@ for (const row of legacyTrackerTokens) {
   }
   db.prepare('UPDATE users SET tracker_token = NULL WHERE id = ?').run(row.id);
 }
+
+// Share links used to be stored as plain text with no expiry. Hash them at
+// rest (existing links keep working) and give them a bounded lifetime.
+export const SHARE_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+{
+  const legacyShareTokens = db
+    .prepare('SELECT id, share_token FROM users WHERE share_token IS NOT NULL')
+    .all();
+  for (const row of legacyShareTokens) {
+    if (row.share_token) {
+      db.prepare(
+        'UPDATE users SET share_token_hash = ?, share_token_expires_at = COALESCE(share_token_expires_at, ?), share_token = NULL WHERE id = ?',
+      ).run(sha256Hex(row.share_token), Date.now() + SHARE_TOKEN_TTL_MS, row.id);
+    }
+  }
+}
+
+/**
+ * Basic retention: expired sessions and one-time tokens do not pile up
+ * forever. Runs at startup; the server also calls it daily.
+ */
+export function cleanupExpired(nowMs = Date.now()) {
+  return transaction(() => {
+    const sessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowMs);
+    const verify = db
+      .prepare(
+        'UPDATE users SET email_verify_token_hash = NULL, email_verify_expires_at = NULL WHERE email_verify_expires_at IS NOT NULL AND email_verify_expires_at <= ?',
+      )
+      .run(nowMs);
+    const reset = db
+      .prepare(
+        'UPDATE users SET password_reset_token_hash = NULL, password_reset_expires_at = NULL WHERE password_reset_expires_at IS NOT NULL AND password_reset_expires_at <= ?',
+      )
+      .run(nowMs);
+    const share = db
+      .prepare(
+        'UPDATE users SET share_token_hash = NULL, share_token_expires_at = NULL WHERE share_token_expires_at IS NOT NULL AND share_token_expires_at <= ?',
+      )
+      .run(nowMs);
+    const invites = db
+      .prepare('DELETE FROM room_invites WHERE expires_at IS NOT NULL AND expires_at <= ?')
+      .run(nowMs);
+    return {
+      sessions: Number(sessions.changes),
+      verifyTokens: Number(verify.changes),
+      resetTokens: Number(reset.changes),
+      shareTokens: Number(share.changes),
+      invites: Number(invites.changes),
+    };
+  });
+}
+cleanupExpired();
 
 // Backfill public ids for legacy sessions so device lists can address them.
 const legacySessions = db
@@ -451,7 +531,7 @@ const OAUTH_COLUMNS = {
 };
 
 const USER_SELECT =
-  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, discord_id, share_token, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at FROM users';
+  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, discord_id, share_token_hash, share_token_expires_at, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at FROM users';
 
 export function getUserById(id) {
   return db.prepare(`${USER_SELECT} WHERE id = ?`).get(id);
@@ -512,7 +592,7 @@ export function linkOAuth(userId, provider, providerId, email, avatar) {
        SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1,
            email_verify_token_hash = NULL, email_verify_expires_at = NULL,
            password_hash = '', password_reset_token_hash = NULL,
-           password_reset_expires_at = NULL, share_token = NULL,
+           password_reset_expires_at = NULL, share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL,
            tracker_token = NULL, tracker_token_hash = NULL
        WHERE id = ?`,
     ).run(String(providerId), avatar ?? null, normalizedEmail, userId);
@@ -625,7 +705,7 @@ export function suspendUser(userId, untilIso, reason = '') {
   // would otherwise keep writing entries and the public share link would
   // keep serving while the account itself is blocked.
   db.prepare(
-    'UPDATE users SET suspended_until = ?, suspended_reason = ?, share_token = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
+    'UPDATE users SET suspended_until = ?, suspended_reason = ?, share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
   ).run(
     untilIso,
     reason || null,
@@ -687,7 +767,7 @@ export function consumePasswordReset(tokenHash, passwordHash, nowMs = Date.now()
   // A reset is the recovery path after a possible takeover, so credentials
   // minted before it (tracker token, public share link) must not survive it.
   db.prepare(
-    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL, share_token = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
+    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL, share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
   ).run(passwordHash, row.id);
   return Number(row.id);
 }
@@ -710,7 +790,7 @@ export function getDirectoryUsers() {
     }));
 }
 
-/** Users the viewer may see: themselves, people in shared rooms, and DM contacts. Blocked pairs are hidden. */
+/** Users the viewer may see: themselves, shared-room members, accepted friends, and two-way DM contacts. Blocked pairs are hidden. */
 export function getDirectoryUsersFor(viewerId) {
   const rows = db
     .prepare(
@@ -723,13 +803,17 @@ export function getDirectoryUsersFor(viewerId) {
             WHERE m1.user_id = ? AND m2.user_id = u.id AND m1.banned = 0 AND m2.banned = 0
           )
           OR EXISTS (
-            SELECT 1 FROM messages msg
-            WHERE (msg.sender_id = ? AND msg.recipient_id = u.id)
-               OR (msg.sender_id = u.id AND msg.recipient_id = ?)
+            SELECT 1 FROM friendships f
+            WHERE f.status = 'accepted'
+              AND ((f.user_id = ? AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ?))
+          )
+          OR (
+            EXISTS (SELECT 1 FROM messages m1 WHERE m1.sender_id = ? AND m1.recipient_id = u.id)
+            AND EXISTS (SELECT 1 FROM messages m2 WHERE m2.sender_id = u.id AND m2.recipient_id = ?)
           )
        ORDER BY u.display_name COLLATE NOCASE ASC, u.id ASC`,
     )
-    .all(viewerId, viewerId, viewerId, viewerId);
+    .all(viewerId, viewerId, viewerId, viewerId, viewerId, viewerId);
   const blocked = new Set(
     db
       .prepare(
@@ -992,10 +1076,10 @@ export function getDashboard(userId, now = new Date(), timeZone = null) {
 }
 
 /** Leaderboard ranges follow each user's own timezone. */
-export function getLeaderboard(range = 'week', now = new Date()) {
+export function getLeaderboard(range = 'week', now = new Date(), { limit = 100, offset = 0, viewerId = null } = {}) {
   const users = db
     .prepare(
-      'SELECT id, username, display_name, avatar, timezone FROM users WHERE hide_from_compare = 0 ORDER BY id ASC',
+      'SELECT id, username, display_name, avatar, timezone, hide_from_compare FROM users ORDER BY id ASC',
     )
     .all();
   const focusRows = db
@@ -1064,10 +1148,33 @@ export function getLeaderboard(range = 'week', now = new Date()) {
       : range === 'week'
         ? weekStartKeyOfDay(dayKeyInTimeZone(now, DEFAULT_TIMEZONE))
         : '0000-00-00';
+  // Hidden users stay off everyone else's board; the viewer still gets
+  // their own row (with its would-be rank) so their standing is visible.
+  const hiddenIds = new Set(
+    users.filter((user) => user.hide_from_compare).map((user) => Number(user.id)),
+  );
+  const ranked = rows
+    .filter((row) => !hiddenIds.has(row.userId))
+    .map(({ timezone: _timezone, ...row }, index) => ({ ...row, rank: index + 1 }));
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit)) || 100));
+  const safeOffset = Math.max(0, Math.floor(Number(offset)) || 0);
+  let me = null;
+  if (viewerId != null) {
+    const mine = rows.find((row) => row.userId === Number(viewerId));
+    if (mine) {
+      const { timezone: _tz, ...rest } = mine;
+      const visible = ranked.find((row) => row.userId === Number(viewerId));
+      me = { ...rest, rank: visible ? visible.rank : null, hidden: hiddenIds.has(Number(viewerId)) };
+    }
+  }
   return {
     range,
     fromDay,
-    rows: rows.map(({ timezone: _timezone, ...row }) => row),
+    total: ranked.length,
+    limit: safeLimit,
+    offset: safeOffset,
+    rows: ranked.slice(safeOffset, safeOffset + safeLimit),
+    me,
   };
 }
 
@@ -1175,20 +1282,22 @@ export function getRoomRaw(roomId) {
 }
 
 export function createRoom(name, createdBy, visibility = 'public') {
-  const safeVisibility = visibility === 'private' ? 'private' : 'public';
-  const now = new Date().toISOString();
-  const info = db
-    .prepare(
-      'INSERT INTO rooms (name, created_by, owner_id, visibility, created_at) VALUES (?, ?, ?, ?, ?)',
-    )
-    .run(name, createdBy ?? null, createdBy ?? null, safeVisibility, now);
-  const roomId = Number(info.lastInsertRowid);
-  if (createdBy != null) {
-    db.prepare(
-      "INSERT OR REPLACE INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
-    ).run(roomId, createdBy, now);
-  }
-  return getRoom(roomId);
+  return transaction(() => {
+    const safeVisibility = visibility === 'private' ? 'private' : 'public';
+    const now = new Date().toISOString();
+    const info = db
+      .prepare(
+        'INSERT INTO rooms (name, created_by, owner_id, visibility, created_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(name, createdBy ?? null, createdBy ?? null, safeVisibility, now);
+    const roomId = Number(info.lastInsertRowid);
+    if (createdBy != null) {
+      db.prepare(
+        "INSERT OR REPLACE INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
+      ).run(roomId, createdBy, now);
+    }
+    return getRoom(roomId);
+  });
 }
 
 /** Public rooms plus private rooms where the user is an active member. */
@@ -1331,19 +1440,27 @@ export function banRoomMember(roomId, userId, bannedBy, reason = '') {
   if (membership) {
     if (membership.role === 'owner') return null;
     db.prepare(
-      "UPDATE room_members SET banned = 1, role = 'member', banned_at = ?, banned_by = ?, ban_reason = ? WHERE room_id = ? AND user_id = ?",
+      "UPDATE room_members SET banned = 1, role = 'member', ban_only = 0, banned_at = ?, banned_by = ?, ban_reason = ? WHERE room_id = ? AND user_id = ?",
     ).run(now, bannedBy, reason || null, roomId, userId);
   } else {
     db.prepare(
-      "INSERT INTO room_members (room_id, user_id, role, joined_at, banned, banned_at, banned_by, ban_reason) VALUES (?, ?, 'member', ?, 1, ?, ?, ?)",
+      "INSERT INTO room_members (room_id, user_id, role, joined_at, banned, ban_only, banned_at, banned_by, ban_reason) VALUES (?, ?, 'member', ?, 1, 1, ?, ?, ?)",
     ).run(roomId, userId, now, now, bannedBy, reason || null);
   }
   return getMembership(roomId, userId);
 }
 
 export function unbanRoomMember(roomId, userId) {
-  const membership = getMembership(roomId, userId);
-  if (!membership || !membership.banned) return null;
+  const row = db
+    .prepare('SELECT banned, ban_only FROM room_members WHERE room_id = ? AND user_id = ?')
+    .get(roomId, userId);
+  if (!row || !row.banned) return null;
+  if (row.ban_only) {
+    // The row only recorded a ban of a non-member. Removing the ban must
+    // not silently turn them into a member of (possibly private) room.
+    db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, userId);
+    return { roomId: Number(roomId), userId: Number(userId), banned: false, removed: true };
+  }
   db.prepare(
     'UPDATE room_members SET banned = 0, banned_at = NULL, banned_by = NULL, ban_reason = NULL, role = \'member\' WHERE room_id = ? AND user_id = ?',
   ).run(roomId, userId);
@@ -1351,20 +1468,22 @@ export function unbanRoomMember(roomId, userId) {
 }
 
 export function transferRoomOwnership(roomId, newOwnerId) {
-  const room = getRoom(roomId);
-  if (!room || room.ownerId == null) return null;
-  const target = getMembership(roomId, newOwnerId);
-  if (!target || target.banned) return null;
-  const previousOwnerId = room.ownerId;
-  if (Number(newOwnerId) === Number(previousOwnerId)) return room;
-  db.prepare(
-    "UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?",
-  ).run(roomId, newOwnerId);
-  db.prepare(
-    "UPDATE room_members SET role = 'moderator' WHERE room_id = ? AND user_id = ?",
-  ).run(roomId, previousOwnerId);
-  db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(newOwnerId, roomId);
-  return getRoom(roomId);
+  return transaction(() => {
+    const room = getRoom(roomId);
+    if (!room || room.ownerId == null) return null;
+    const target = getMembership(roomId, newOwnerId);
+    if (!target || target.banned) return null;
+    const previousOwnerId = room.ownerId;
+    if (Number(newOwnerId) === Number(previousOwnerId)) return room;
+    db.prepare(
+      "UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?",
+    ).run(roomId, newOwnerId);
+    db.prepare(
+      "UPDATE room_members SET role = 'moderator' WHERE room_id = ? AND user_id = ?",
+    ).run(roomId, previousOwnerId);
+    db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(newOwnerId, roomId);
+    return getRoom(roomId);
+  });
 }
 
 /* ------------------------------ invites ------------------------------ */
@@ -1607,16 +1726,18 @@ export function updateActivity(userId, activityId, { kind, name, topic }) {
 }
 
 export function removeActivity(userId, activityId) {
-  const existing = db
-    .prepare('SELECT id FROM activities WHERE id = ? AND user_id = ?')
-    .get(activityId, userId);
-  if (!existing) return false;
-  // The tracker event is the dedupe/overlap record for this entry; deleting
-  // the entry must delete it too or the period stays blocked from re-tracking
-  // and keeps showing up in exports.
-  db.prepare('DELETE FROM tracker_events WHERE user_id = ? AND activity_id = ?').run(userId, activityId);
-  const info = db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(activityId, userId);
-  return Number(info.changes) > 0;
+  return transaction(() => {
+    const existing = db
+      .prepare('SELECT id FROM activities WHERE id = ? AND user_id = ?')
+      .get(activityId, userId);
+    if (!existing) return false;
+    // The tracker event is the dedupe/overlap record for this entry; deleting
+    // the entry must delete it too or the period stays blocked from re-tracking
+    // and keeps showing up in exports.
+    db.prepare('DELETE FROM tracker_events WHERE user_id = ? AND activity_id = ?').run(userId, activityId);
+    const info = db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(activityId, userId);
+    return Number(info.changes) > 0;
+  });
 }
 
 export function activitySecondsOnDay(userId, day) {
@@ -1627,11 +1748,13 @@ export function activitySecondsOnDay(userId, day) {
 }
 
 export function clearAutoActivities(userId) {
-  db.prepare('DELETE FROM tracker_events WHERE user_id = ?').run(userId);
-  const info = db
-    .prepare("DELETE FROM activities WHERE user_id = ? AND source = 'tracker'")
-    .run(userId);
-  return Number(info.changes);
+  return transaction(() => {
+    db.prepare('DELETE FROM tracker_events WHERE user_id = ?').run(userId);
+    const info = db
+      .prepare("DELETE FROM activities WHERE user_id = ? AND source = 'tracker'")
+      .run(userId);
+    return Number(info.changes);
+  });
 }
 
 function addToMap(map, key, seconds, extra = {}) {
@@ -1740,24 +1863,35 @@ export function getActivitySummary(userId, range = 'week', now = new Date(), tim
 
 export function getShareInfo(userId) {
   const row = db
-    .prepare('SELECT share_token, tracker_token_hash FROM users WHERE id = ?')
+    .prepare('SELECT share_token_hash, share_token_expires_at, tracker_token_hash FROM users WHERE id = ?')
     .get(userId);
+  const shareEnabled = Boolean(
+    row?.share_token_hash &&
+      (row.share_token_expires_at == null || Number(row.share_token_expires_at) > Date.now()),
+  );
   return {
-    shareToken: row?.share_token ?? null,
+    // The plain-text link is only ever returned once, when it is created;
+    // at rest only its hash exists, so it cannot be shown again on reload.
+    shareToken: null,
+    shareEnabled,
+    shareExpiresAt: shareEnabled ? Number(row.share_token_expires_at) : null,
     trackerTokenSet: Boolean(row?.tracker_token_hash),
   };
 }
 
+/** Create (or rotate) the public share link; returns the plain-text token once. */
 export function ensureShareToken(userId) {
-  const current = getShareInfo(userId).shareToken;
-  if (current) return current;
-  const token = crypto.randomBytes(12).toString('base64url');
-  db.prepare('UPDATE users SET share_token = ? WHERE id = ?').run(token, userId);
+  const token = crypto.randomBytes(18).toString('base64url');
+  db.prepare(
+    'UPDATE users SET share_token = NULL, share_token_hash = ?, share_token_expires_at = ? WHERE id = ?',
+  ).run(sha256Hex(token), Date.now() + SHARE_TOKEN_TTL_MS, userId);
   return token;
 }
 
 export function disableShare(userId) {
-  db.prepare('UPDATE users SET share_token = NULL WHERE id = ?').run(userId);
+  db.prepare(
+    'UPDATE users SET share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL WHERE id = ?',
+  ).run(userId);
   return getShareInfo(userId);
 }
 
@@ -1788,7 +1922,7 @@ export function revokeTrackerToken(userId) {
 /** Kill both long-lived credentials (public share link + tracker token). */
 export function revokeShareAndTrackerTokens(userId) {
   db.prepare(
-    'UPDATE users SET share_token = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
+    'UPDATE users SET share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
   ).run(userId);
 }
 
@@ -1907,9 +2041,12 @@ export function getPublicShare(token, now = new Date()) {
   if (typeof token !== 'string' || token.length < 8) return null;
   const user = db
     .prepare(
-      'SELECT id, username, display_name, avatar, timezone, created_at FROM users WHERE share_token = ? AND (suspended_until IS NULL OR suspended_until <= ?)',
+      `SELECT id, username, display_name, avatar, timezone, created_at FROM users
+       WHERE share_token_hash = ?
+         AND (share_token_expires_at IS NULL OR share_token_expires_at > ?)
+         AND (suspended_until IS NULL OR suspended_until <= ?)`,
     )
-    .get(token, now.toISOString());
+    .get(sha256Hex(token), now.getTime(), now.toISOString());
   if (!user) return null;
   const userId = Number(user.id);
   const tz = normalizeTimeZone(user.timezone) || DEFAULT_TIMEZONE;
@@ -2019,39 +2156,51 @@ export function getMessage(messageId) {
   return row ? messageOut(row) : null;
 }
 
-export function listRoomMessages(roomId, limit = 100) {
-  return db
-    .prepare(
-      `SELECT * FROM (
-         SELECT m.*, u.display_name, u.avatar
-         FROM messages m JOIN users u ON u.id = m.sender_id
-         WHERE m.room_id = ?
-         ORDER BY m.id DESC LIMIT ?
-       ) ORDER BY id ASC`,
-    )
-    .all(roomId, limit)
-    .map(messageOut);
+function pageMessages(rows, limit) {
+  // Rows come back newest-first with one extra row to detect older history.
+  const hasMore = rows.length > limit;
+  const page = (hasMore ? rows.slice(0, limit) : rows).slice().reverse().map(messageOut);
+  return { messages: page, hasMore, nextBeforeId: page.length ? page[0].id : null };
 }
 
-export function listDmMessages(userId, recipientId, limit = 100) {
-  return db
+export function listRoomMessages(roomId, limit = 100, beforeId = null) {
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit)) || 100));
+  const cursor = Number.isInteger(Number(beforeId)) && Number(beforeId) > 0 ? Number(beforeId) : null;
+  const rows = db
     .prepare(
-      `SELECT * FROM (
-         SELECT m.*, u.display_name, u.avatar
-         FROM messages m JOIN users u ON u.id = m.sender_id
-         WHERE (m.sender_id = ? AND m.recipient_id = ?)
-            OR (m.sender_id = ? AND m.recipient_id = ?)
-         ORDER BY m.id DESC LIMIT ?
-       ) ORDER BY id ASC`,
+      `SELECT m.*, u.display_name, u.avatar
+       FROM messages m JOIN users u ON u.id = m.sender_id
+       WHERE m.room_id = ? ${cursor ? 'AND m.id < ?' : ''}
+       ORDER BY m.id DESC LIMIT ?`,
     )
-    .all(userId, recipientId, recipientId, userId, limit)
-    .map(messageOut);
+    .all(...(cursor ? [roomId, cursor, safeLimit + 1] : [roomId, safeLimit + 1]));
+  return pageMessages(rows, safeLimit);
+}
+
+export function listDmMessages(userId, recipientId, limit = 100, beforeId = null) {
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit)) || 100));
+  const cursor = Number.isInteger(Number(beforeId)) && Number(beforeId) > 0 ? Number(beforeId) : null;
+  const rows = db
+    .prepare(
+      `SELECT m.*, u.display_name, u.avatar
+       FROM messages m JOIN users u ON u.id = m.sender_id
+       WHERE ((m.sender_id = ? AND m.recipient_id = ?)
+          OR (m.sender_id = ? AND m.recipient_id = ?))
+         ${cursor ? 'AND m.id < ?' : ''}
+       ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(
+      ...(cursor
+        ? [userId, recipientId, recipientId, userId, cursor, safeLimit + 1]
+        : [userId, recipientId, recipientId, userId, safeLimit + 1]),
+    );
+  return pageMessages(rows, safeLimit);
 }
 
 /** Backwards-compatible alias: DM history only (group chat moved to rooms). */
 export function listMessages(userId, recipientId = null, limit = 100) {
   if (recipientId == null) return [];
-  return listDmMessages(userId, recipientId, limit);
+  return listDmMessages(userId, recipientId, limit).messages;
 }
 
 export function softDeleteMessage(messageId, moderatorId) {
@@ -2452,28 +2601,30 @@ export function exportUserData(userId) {
  * deleted with its messages. Documented in docs/DATA_RETENTION.md.
  */
 export function deleteUserAccount(userId) {
-  const owned = db.prepare('SELECT id FROM rooms WHERE owner_id = ?').all(userId);
-  for (const room of owned) {
-    const successor = db
-      .prepare(
-        `SELECT user_id FROM room_members
-         WHERE room_id = ? AND user_id <> ? AND banned = 0
-         ORDER BY CASE role WHEN 'moderator' THEN 0 ELSE 1 END, joined_at ASC, user_id ASC
-         LIMIT 1`,
-      )
-      .get(room.id, userId);
-    if (successor) {
-      db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(successor.user_id, room.id);
-      db.prepare("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?").run(
-        room.id,
-        successor.user_id,
-      );
-    } else {
-      db.prepare('DELETE FROM rooms WHERE id = ?').run(room.id);
+  return transaction(() => {
+    const owned = db.prepare('SELECT id FROM rooms WHERE owner_id = ?').all(userId);
+    for (const room of owned) {
+      const successor = db
+        .prepare(
+          `SELECT user_id FROM room_members
+           WHERE room_id = ? AND user_id <> ? AND banned = 0
+           ORDER BY CASE role WHEN 'moderator' THEN 0 ELSE 1 END, joined_at ASC, user_id ASC
+           LIMIT 1`,
+        )
+        .get(room.id, userId);
+      if (successor) {
+        db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(successor.user_id, room.id);
+        db.prepare("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND user_id = ?").run(
+          room.id,
+          successor.user_id,
+        );
+      } else {
+        db.prepare('DELETE FROM rooms WHERE id = ?').run(room.id);
+      }
     }
-  }
-  const info = db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-  return Number(info.changes) > 0;
+    const info = db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    return Number(info.changes) > 0;
+  });
 }
 
 export { shiftDays, shiftDayKey };

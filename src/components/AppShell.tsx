@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -97,6 +98,7 @@ export function AppShell() {
     // shownNotice is read for the exit transition only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notice]);
+  const incomingDialogRef = useDialogFocus<HTMLElement>(Boolean(incomingCall));
   const [profileOpen, setProfileOpen] = useState(false);
   const [bgOpen, setBgOpen] = useState(false);
 
@@ -369,6 +371,7 @@ export function AppShell() {
       {incomingCall && specialFocus.allows('calls') && (
         <div className="incoming-backdrop">
           <section
+            ref={incomingDialogRef}
             className="incoming-card glass-panel"
             role="dialog"
             aria-modal="true"

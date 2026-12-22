@@ -10,7 +10,7 @@ html[data-theme='dark'] {
   --surface-strong: rgba(255, 255, 255, 0.1);
   --ink: #f5f2eb;
   --ink-soft: rgba(245, 242, 235, 0.74);
-  --muted: rgba(245, 242, 235, 0.48);
+  --muted: rgba(245, 242, 235, 0.62);
   --line: rgba(255, 255, 255, 0.12);
   --line-strong: rgba(255, 255, 255, 0.22);
   --moss: #e59965;

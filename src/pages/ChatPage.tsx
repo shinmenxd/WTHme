@@ -33,6 +33,9 @@ export function ChatPage() {
     return Number.isInteger(raw) && raw > 0 ? raw : null;
   });
   const [threads, setThreads] = useState<Record<string, ChatMessage[]>>({});
+  const [hasMore, setHasMore] = useState<Record<string, boolean>>({});
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const keepScrollRef = useRef(false);
   const [unread, setUnread] = useState<Record<string, number>>({});
   const [blocked, setBlocked] = useState<BlockedUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -85,6 +88,7 @@ export function ChatPage() {
     api.chatMessages(active)
       .then((result) => {
         if (cancelled) return;
+        setHasMore((previous) => ({ ...previous, [key]: result.hasMore }));
         setThreads((previous) => {
           const merged = [...(previous[key] ?? [])];
           for (const message of result.messages) if (!merged.some((item) => item.id === message.id)) merged.push(message);
@@ -101,9 +105,42 @@ export function ChatPage() {
   }, [active]);
 
   useEffect(() => {
+    if (keepScrollRef.current) {
+      keepScrollRef.current = false;
+      return;
+    }
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [active, activeMessages.length, loading]);
+
+  const loadOlder = async () => {
+    if (active == null || loadingOlder || activeMessages.length === 0) return;
+    const key = String(active);
+    const list = listRef.current;
+    const previousHeight = list?.scrollHeight ?? 0;
+    const previousTop = list?.scrollTop ?? 0;
+    setLoadingOlder(true);
+    try {
+      const result = await api.chatMessages(active, activeMessages[0].id);
+      keepScrollRef.current = true;
+      setHasMore((previous) => ({ ...previous, [key]: result.hasMore }));
+      setThreads((previous) => {
+        const merged = [...(previous[key] ?? [])];
+        for (const message of result.messages) {
+          if (!merged.some((item) => item.id === message.id)) merged.push(message);
+        }
+        return { ...previous, [key]: merged.sort((a, b) => a.id - b.id) };
+      });
+      requestAnimationFrame(() => {
+        const node = listRef.current;
+        if (node) node.scrollTop = previousTop + (node.scrollHeight - previousHeight);
+      });
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Could not load older messages.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   if (!user) return null;
 
@@ -260,6 +297,11 @@ export function ChatPage() {
 
           <ScreenShareViews localStream={socket.localScreenStream} peers={socket.peers} />
           <div className="chat-messages" ref={listRef} aria-live="polite">
+            {active != null && hasMore[String(active)] && (
+              <button type="button" className="btn btn-soft btn-small load-older-btn" onClick={() => void loadOlder()} disabled={loadingOlder}>
+                {loadingOlder ? 'Loading…' : 'Load older messages'}
+              </button>
+            )}
             {loading && activeMessages.length === 0 ? (
               <div className="chat-loading"><LoaderCircle size={20} className="spin" /><span>Loading messages…</span></div>
             ) : activeMessages.length === 0 ? (

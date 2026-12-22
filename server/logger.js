@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 // Structured logging with secret redaction, plus optional Sentry error tracking.
 // Nothing here ever logs passwords, session tokens, tracker tokens, reset tokens,
 // cookies, or private message bodies.
@@ -86,7 +88,17 @@ export function createLogger(env = process.env) {
   const threshold = levels[level] ?? 20;
   const sentryDsn = env.SENTRY_DSN ? parseDsn(env.SENTRY_DSN) : null;
   const sentryEnvironment = env.SENTRY_ENVIRONMENT || env.NODE_ENV || 'development';
-  const release = `wthme@${env.npm_package_version || '1.1.0'}`;
+  let packageVersion = env.npm_package_version;
+  if (!packageVersion) {
+    try {
+      packageVersion = JSON.parse(
+        fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+      ).version;
+    } catch {
+      packageVersion = '0.0.0';
+    }
+  }
+  const release = `wthme@${packageVersion}`;
 
   function write(levelName, event, meta) {
     if (quiet) return;
@@ -130,7 +142,7 @@ export function createLogger(env = process.env) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-sentry-envelope',
-        'X-Sentry-Auth': `Sentry sentry_version=7, sentry_client=wthme/1.1.0, sentry_key=${sentryDsn.key}`,
+        'X-Sentry-Auth': `Sentry sentry_version=7, sentry_client=wthme/${packageVersion}, sentry_key=${sentryDsn.key}`,
       },
       body: envelope,
     }).catch(() => undefined);

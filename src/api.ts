@@ -244,13 +244,22 @@ export const api = {
   },
 
   leaderboard: (range: Range) =>
-    request<{ range: Range; rows: LeaderboardRow[] }>(`/api/leaderboard?range=${range}`),
+    request<{
+      range: Range;
+      rows: LeaderboardRow[];
+      total: number;
+      me: LeaderboardRow | null;
+    }>(`/api/leaderboard?range=${range}`),
 
-  chatMessages: (withUserId: number) =>
-    request<{ messages: ChatMessage[] }>(`/api/chat/messages?with=${withUserId}`),
+  chatMessages: (withUserId: number, beforeId?: number) =>
+    request<{ messages: ChatMessage[]; hasMore: boolean; nextBeforeId: number | null }>(
+      `/api/chat/messages?with=${withUserId}${beforeId ? `&beforeId=${beforeId}` : ''}`,
+    ),
 
-  roomMessages: (roomId: number) =>
-    request<{ messages: ChatMessage[] }>(`/api/rooms/${roomId}/messages`),
+  roomMessages: (roomId: number, beforeId?: number) =>
+    request<{ messages: ChatMessage[]; hasMore: boolean; nextBeforeId: number | null }>(
+      `/api/rooms/${roomId}/messages${beforeId ? `?beforeId=${beforeId}` : ''}`,
+    ),
 
   createRoom: (name: string, visibility: 'public' | 'private' = 'public') =>
     request<{ room: RoomDetails }>('/api/rooms', {
@@ -377,7 +386,13 @@ export const api = {
   shareInfo: () => request<ShareInfo>('/api/share'),
 
   enableShare: (currentPassword: string) =>
-    request<{ shareToken: string; trackerToken: string | null; trackerTokenSet: boolean }>(
+    request<{
+      shareToken: string;
+      shareEnabled: boolean;
+      shareExpiresAt: number | null;
+      trackerToken: string | null;
+      trackerTokenSet: boolean;
+    }>(
       '/api/share',
       { method: 'POST', body: JSON.stringify({ currentPassword }) },
     ),

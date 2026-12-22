@@ -174,7 +174,9 @@ function createMainWindow() {
     icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: '#f3ead9',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
+      // No preload here on purpose: the settings IPC bridge must never be
+      // exposed to the loaded origin (local or hosted server). Only the
+      // local settings page below gets it.
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -378,8 +380,25 @@ function loadApp() {
   return loadAppPromise;
 }
 
-ipcMain.handle('desktop:get-settings', () => readSettings());
-ipcMain.handle('desktop:save-settings', async (_event, input) => {
+// Settings IPC is only for the bundled local settings page. A hosted (or
+// compromised local) server origin must never read or repoint settings.
+function isTrustedSettingsSender(event) {
+  try {
+    const url = new URL(event.senderFrame?.url || '');
+    if (url.protocol !== 'file:') return false;
+    const { fileURLToPath } = require('node:url');
+    return path.resolve(fileURLToPath(url)) === path.resolve(__dirname, 'settings.html');
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('desktop:get-settings', (event) => {
+  if (!isTrustedSettingsSender(event)) throw new Error('Settings are only available from the desktop settings page.');
+  return readSettings();
+});
+ipcMain.handle('desktop:save-settings', async (event, input) => {
+  if (!isTrustedSettingsSender(event)) throw new Error('Settings are only available from the desktop settings page.');
   const mode = input && input.mode === 'hosted' ? 'hosted' : 'local';
   const serverUrl = mode === 'hosted' ? cleanHostedUrl(input.serverUrl) : String(input?.serverUrl || '').trim();
   writeSettings({ mode, serverUrl });

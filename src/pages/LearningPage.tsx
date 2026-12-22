@@ -196,7 +196,7 @@ export function LearningPage() {
       .then(([allResult, board]) => {
         if (cancelled) return;
         setAllSummary(allResult);
-        setMe(board.rows.find((row) => row.isMe) ?? null);
+        setMe(board.me ?? board.rows.find((row) => row.isMe) ?? null);
       })
       .catch(() => {});
     return () => {
@@ -429,7 +429,7 @@ export function LearningPage() {
     setShareBusy(true);
     try {
       await api.disableShare();
-      setShare((current) => ({ ...current, shareToken: null }));
+      setShare((current) => ({ ...current, shareToken: null, shareEnabled: false, shareExpiresAt: null }));
       notify('The public link is off now.', 'info');
     } catch (caught) {
       notify(
@@ -1065,6 +1065,32 @@ export function LearningPage() {
                   disabled={shareBusy}
                 >
                   {shareBusy ? 'Working…' : 'Turn off public link'}
+                </button>
+              </>
+            ) : share.shareEnabled ? (
+              <>
+                <p className="learn-share-copy">
+                  Your public link is on. For safety it is only shown once, when it is made
+                  {share.shareExpiresAt
+                    ? `, and it works until ${new Date(share.shareExpiresAt).toLocaleDateString()}`
+                    : ''}
+                  . Making a new link stops the old one.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-clay learn-wide-btn"
+                  onClick={() => void handleEnableShare()}
+                  disabled={shareBusy}
+                >
+                  {shareBusy ? 'Making link…' : 'Make a new public link'}
+                </button>
+                <button
+                  type="button"
+                  className="learn-text-btn"
+                  onClick={() => void handleDisableShare()}
+                  disabled={shareBusy}
+                >
+                  Turn off public link
                 </button>
               </>
             ) : (

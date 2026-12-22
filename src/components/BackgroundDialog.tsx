@@ -1,3 +1,4 @@
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { ImagePlus, LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react';
@@ -34,6 +35,7 @@ const SLIDERS: SliderDef[] = [
 ];
 
 export function BackgroundDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const dialogRef = useDialogFocus<HTMLElement>(open);
   const { notify } = useStudy();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [background, setBackground] = useState<string | null>(null);
@@ -122,7 +124,7 @@ export function BackgroundDialog({ open, onClose }: { open: boolean; onClose: ()
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section className="profile-dialog bg-studio-dialog" role="dialog" aria-modal="true" aria-label="Background & Lightroom Studio">
+      <section ref={dialogRef} className="profile-dialog bg-studio-dialog" role="dialog" aria-modal="true" aria-label="Background & Lightroom Studio">
         <div className="profile-dialog-head">
           <div>
             <h2>Background Studio</h2>

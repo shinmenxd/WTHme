@@ -205,6 +205,9 @@ export function RoomPage() {
   const [memberRecords, setMemberRecords] = useState<RoomMemberRecord[]>([]);
   const [invites, setInvites] = useState<RoomInvite[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const keepScrollRef = useRef(false);
   const [draft, setDraft] = useState('');
   const typingSentAtRef = useRef(0);
   const [roomName, setRoomName] = useState('');
@@ -225,6 +228,8 @@ export function RoomPage() {
   const personalPulse = useStartStopPulse(study.running);
   const role = details?.role ?? activeRoom?.role ?? null;
   const canModerate = role === 'owner' || role === 'moderator';
+  const canControlTimer =
+    canModerate || ((details?.ownerId ?? activeRoom?.ownerId) === null && role != null);
   const isOwner = role === 'owner';
 
   const refreshMembers = useCallback(async () => {
@@ -272,7 +277,10 @@ export function RoomPage() {
           refreshMembers(),
           result.room.role === 'owner' || result.room.role === 'moderator' ? refreshInvites() : Promise.resolve(),
         ]);
-        if (!cancelled) setMessages(messageResult.messages);
+        if (!cancelled) {
+          setMessages(messageResult.messages);
+          setHasMoreMessages(messageResult.hasMore);
+        }
       } catch (caught) {
         if (!cancelled) setError(caught instanceof ApiError ? caught.message : 'Could not open this room.');
       }
@@ -292,9 +300,41 @@ export function RoomPage() {
   }), [socket, roomId]);
 
   useEffect(() => {
+    if (keepScrollRef.current) {
+      keepScrollRef.current = false;
+      return;
+    }
     const list = messagesRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [messages.length]);
+
+  const loadOlderMessages = async () => {
+    if (loadingOlder || messages.length === 0) return;
+    const list = messagesRef.current;
+    const previousHeight = list?.scrollHeight ?? 0;
+    const previousTop = list?.scrollTop ?? 0;
+    setLoadingOlder(true);
+    try {
+      const result = await api.roomMessages(roomId, messages[0].id);
+      keepScrollRef.current = true;
+      setHasMoreMessages(result.hasMore);
+      setMessages((previous) => {
+        const merged = [...previous];
+        for (const message of result.messages) {
+          if (!merged.some((item) => item.id === message.id)) merged.push(message);
+        }
+        return merged.sort((a, b) => a.id - b.id);
+      });
+      requestAnimationFrame(() => {
+        const node = messagesRef.current;
+        if (node) node.scrollTop = previousTop + (node.scrollHeight - previousHeight);
+      });
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Could not load older messages.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   useEffect(() => {
     if (!activeRoom) return;
@@ -519,6 +559,11 @@ export function RoomPage() {
           <section className="card room-chat-card" aria-labelledby="room-chat-heading">
             <div className="card-head"><h2 id="room-chat-heading">Room chat</h2><span className="mode-chip">Members only</span></div>
             <div className="room-messages" ref={messagesRef} aria-live="polite">
+              {hasMoreMessages && (
+                <button type="button" className="btn btn-soft btn-small load-older-btn" onClick={() => void loadOlderMessages()} disabled={loadingOlder}>
+                  {loadingOlder ? 'Loading…' : 'Load older messages'}
+                </button>
+              )}
               {messages.length === 0 ? <p className="side-note">No messages yet. Say hello to the room.</p> : messages.map((message) => {
                 const mine = message.senderId === user.id;
                 return (
@@ -553,10 +598,10 @@ export function RoomPage() {
             <div className="card-head"><h2 id="shared-timer-heading">Shared room timer</h2><span className="mode-chip">{PHASE_LABELS[timer.phase]}</span></div>
             <SharedTimerClock timer={timer} />
             <p className="side-note">
-              {timer.status === 'running' ? 'Running for everyone in this room.' : timer.status === 'paused' ? 'Paused by the owner or a moderator.' : 'Ready when the owner or a moderator starts it.'}
+              {timer.status === 'running' ? 'Running for everyone in this room.' : timer.status === 'paused' ? 'Paused for everyone in this room.' : 'Ready when someone starts it.'}
               {timer.phase === 'focus' ? ` Round ${timer.round + 1}.` : ''}
             </p>
-            {canModerate ? (
+            {canControlTimer ? (
               <div className="timer-actions">
                 {timer.status === 'idle' && <button className="btn btn-clay btn-small" onClick={() => socket.controlRoomTimer(roomId, 'start')}><Play size={16} />Start</button>}
                 {timer.status === 'running' && <button className="btn btn-soft btn-small" onClick={() => socket.controlRoomTimer(roomId, 'pause')}><Pause size={16} />Pause</button>}

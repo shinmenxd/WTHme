@@ -144,6 +144,15 @@ app.use((req, res, next) => {
 function originAllowed(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
+  // The browser tracker extension sends a chrome-extension:// (or
+  // moz-extension://) Origin. Allow it only on the tracker ingest route,
+  // which still requires the user's tracker token.
+  if (
+    req.path === '/api/tracker/activity' &&
+    /^(chrome|moz)-extension:\/\//.test(String(origin))
+  ) {
+    return true;
+  }
   if (ALLOWED_ORIGINS.size > 0) return ALLOWED_ORIGINS.has(String(origin).replace(/\/+$/, ''));
   try {
     return new URL(origin).host === req.headers.host;
@@ -524,7 +533,6 @@ function voiceIceServers(user, resolved = resolveVoiceConfig()) {
 /* ------------------------------- auth -------------------------------- */
 
 app.post('/api/auth/register', async (req, res) => {
-  if (tooMany(res, `register:${req.ip || 'unknown'}`, limiters.register, 'Too many sign-up tries. Please wait and try again.')) return;
   const username = cleanText(req.body?.username, 20).toLowerCase();
   const displayName = cleanText(req.body?.displayName, 32);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -551,6 +559,9 @@ app.post('/api/auth/register', async (req, res) => {
   if (email && store.getUserByEmail(email)) {
     return res.status(409).json({ error: 'That email is already used by another account.' });
   }
+  // Rate-limit only real sign-up attempts: failed validation above must not
+  // burn the shared campus-NAT budget for everyone behind one IP.
+  if (tooMany(res, `register:${req.ip || 'unknown'}`, limiters.register, 'Too many sign-up tries. Please wait and try again.')) return;
 
   const user = store.createUser({ username, displayName, passwordHash: await hashPassword(password), email, timezone });
   let emailVerificationSent = false;
@@ -1340,13 +1351,21 @@ app.post('/api/sessions', requireAuth, (req, res) => {
 app.get('/api/leaderboard', requireAuth, (req, res) => {
   const requested = String(req.query.range ?? 'week');
   const range = ['today', 'week', 'all'].includes(requested) ? requested : 'week';
-  const board = store.getLeaderboard(range);
-  const rows = board.rows.map((row, index) => ({
-    ...row,
-    rank: index + 1,
-    isMe: row.userId === req.user.id,
-  }));
-  res.json({ range, rows });
+  const board = store.getLeaderboard(range, new Date(), {
+    limit: req.query.limit,
+    offset: req.query.offset,
+    viewerId: req.user.id,
+  });
+  const withAvatar = (row) =>
+    row ? { ...row, avatar: avatarRef(row.userId, row.avatar), isMe: row.userId === req.user.id } : null;
+  res.json({
+    range,
+    rows: board.rows.map(withAvatar),
+    total: board.total,
+    limit: board.limit,
+    offset: board.offset,
+    me: withAvatar(board.me),
+  });
 });
 
 /* ------------------------------ friends ------------------------------ */
@@ -1652,7 +1671,7 @@ app.get('/api/chat/messages', requireAuth, (req, res) => {
   if (store.isBlockedBetween(req.user.id, recipientId)) {
     return res.status(403).json({ error: 'You cannot message this person.' });
   }
-  return res.json({ messages: store.listDmMessages(req.user.id, recipientId) });
+  return res.json(store.listDmMessages(req.user.id, recipientId, req.query.limit, req.query.beforeId));
 });
 
 /* ------------------------------- rooms ------------------------------- */
@@ -1717,6 +1736,13 @@ app.patch('/api/rooms/:id', requireAuth, (req, res) => {
   if (req.body?.visibility !== undefined) {
     if (!['public', 'private'].includes(req.body.visibility)) {
       return res.status(400).json({ error: 'Visibility must be public or private.' });
+    }
+    if (
+      access.room.visibility === 'private' &&
+      req.body.visibility === 'public' &&
+      access.membership.role !== 'owner'
+    ) {
+      return res.status(403).json({ error: 'Only the room owner can make a private room public.' });
     }
     updates.visibility = req.body.visibility;
   }
@@ -1851,6 +1877,9 @@ app.post('/api/rooms/:id/members/:userId/ban', requireAuth, (req, res) => {
     return res.status(403).json({ error: 'Only the room owner can ban a moderator.' });
   }
   const banned = req.body?.banned !== false;
+  if (banned && actorRole === 'moderator' && !target) {
+    return res.status(403).json({ error: 'A moderator can only ban members of this room.' });
+  }
   if (banned) {
     const reason = cleanText(req.body?.reason, 200);
     const result = store.banRoomMember(roomId, targetId, req.user.id, reason);
@@ -1956,7 +1985,7 @@ app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
   if (tooMany(res, `room-msgs:${req.user.id}`, limiters.roomMessages, 'Too many requests. Please wait a moment.')) return;
   const access = roomForMember(roomId, req.user.id, res);
   if (!access) return;
-  return res.json({ messages: store.listRoomMessages(roomId) });
+  return res.json(store.listRoomMessages(roomId, req.query.limit, req.query.beforeId));
 });
 
 /* ----------------------------- learning log -------------------------- */
@@ -2085,10 +2114,13 @@ app.post('/api/share', requireAuth, async (req, res) => {
   const token = store.ensureShareToken(req.user.id);
   const trackerToken =
     req.user.autoTracking === true ? store.ensureTrackerToken(req.user.id) : null;
+  const info = store.getShareInfo(req.user.id);
   return res.json({
     shareToken: token,
+    shareEnabled: info.shareEnabled,
+    shareExpiresAt: info.shareExpiresAt,
     trackerToken,
-    trackerTokenSet: store.getShareInfo(req.user.id).trackerTokenSet,
+    trackerTokenSet: info.trackerTokenSet,
   });
 });
 
@@ -2424,7 +2456,12 @@ function publicMember(client, roomId, viewerId) {
 function presenceMembers(roomId, viewerId) {
   const presence = roomPresence.get(roomId);
   const members = presence
-    ? [...presence.values()].map((client) => publicMember(client, roomId, viewerId))
+    ? [...presence.values()]
+        .filter(
+          (client) =>
+            client.userId === viewerId || !store.isBlockedBetween(viewerId, client.userId),
+        )
+        .map((client) => publicMember(client, roomId, viewerId))
     : [];
   for (const [userId, detached] of detachedStatusByUser) {
     if (detached.roomId !== roomId || clientsByUser.has(userId)) continue;
@@ -2434,6 +2471,7 @@ function presenceMembers(roomId, viewerId) {
     if (!detached.shareActivity && userId !== viewerId) continue;
     const membership = store.getMembership(roomId, userId);
     if (!membership || membership.banned) continue;
+    if (userId !== viewerId && store.isBlockedBetween(viewerId, userId)) continue;
     members.push({
       userId,
       username: detached.username,
@@ -2772,7 +2810,8 @@ function handleRoomTimer(client, msg) {
   if (!membership || membership.banned) {
     return sendError(client, 'You are not a member of this room.');
   }
-  if (!['owner', 'moderator'].includes(membership.role)) {
+  const room = store.getRoom(roomId);
+  if (!['owner', 'moderator'].includes(membership.role) && room?.ownerId != null) {
     return sendError(client, 'Only the room owner or a moderator can control the shared timer.');
   }
 
@@ -3101,13 +3140,14 @@ function handleMessage(client, raw) {
 
     case 'status.update': {
       const kind = ['idle', 'focus', 'break', 'tracking'].includes(msg.kind) ? msg.kind : 'idle';
+      const nowMs = Date.now();
       const endsAt =
         (kind === 'focus' || kind === 'break') && typeof msg.endsAt === 'number' && Number.isFinite(msg.endsAt)
-          ? msg.endsAt
+          ? Math.min(Math.max(msg.endsAt, nowMs), nowMs + 12 * 60 * 60 * 1000)
           : null;
       const startedAt =
         kind === 'tracking' && typeof msg.startedAt === 'number' && Number.isFinite(msg.startedAt)
-          ? Math.min(msg.startedAt, Date.now())
+          ? Math.min(Math.max(msg.startedAt, nowMs - 24 * 60 * 60 * 1000), nowMs)
           : null;
       const taskTitle = typeof msg.taskTitle === 'string' ? cleanText(msg.taskTitle, 80) || null : null;
       const nextStatus = { kind, endsAt, startedAt, taskTitle };
@@ -3148,7 +3188,9 @@ function handleMessage(client, raw) {
         const presence = roomPresence.get(roomId);
         if (presence) {
           for (const member of presence.values()) {
-            if (member.userId !== client.userId) send(member.ws, payload);
+            if (member.userId === client.userId) continue;
+            if (store.isBlockedBetween(client.userId, member.userId)) continue;
+            send(member.ws, payload);
           }
         }
         return;
@@ -3180,6 +3222,9 @@ function handleMessage(client, raw) {
         const message = store.createMessage(client.userId, { roomId, body });
         const memberIds = new Set(store.listRoomMembers(roomId).map((member) => member.userId));
         for (const memberId of memberIds) {
+          // Blocked pairs do not receive each other's room messages live;
+          // history reads stay membership-based.
+          if (memberId !== client.userId && store.isBlockedBetween(client.userId, memberId)) continue;
           const target = clientsByUser.get(memberId);
           if (target) send(target.ws, { type: 'chat.message', message: { ...message, senderAvatar: avatarRef(message.senderId, message.senderAvatar) } });
         }
@@ -3444,8 +3489,8 @@ if (IS_PRODUCTION && mailer.mode === 'none') {
   logger.warn('mail.provider_missing', { hint: 'Set MAIL_PROVIDER=resend or smtp to send verification and reset emails.' });
 }
 
-store.deleteExpiredSessions();
-const sessionCleanup = setInterval(() => store.deleteExpiredSessions(), 6 * 60 * 60 * 1000);
+store.cleanupExpired();
+const sessionCleanup = setInterval(() => store.cleanupExpired(), 6 * 60 * 60 * 1000);
 sessionCleanup.unref?.();
 const timerTick = setInterval(() => advanceAllDueTimers(), 2000);
 timerTick.unref?.();
