@@ -100,21 +100,22 @@ export function InvitePage() {
   const { token = '' } = useParams();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .acceptRoomInvite(token)
-      .then((result) => {
-        if (!cancelled) navigate(`/rooms/${result.room.id}`, { replace: true });
-      })
-      .catch((caught: unknown) => {
-        if (!cancelled) setError(caught instanceof ApiError ? caught.message : 'This invite could not be opened.');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token, navigate]);
+  // Joining is an explicit click, never automatic on page load: link
+  // scanners and accidental opens must not join rooms for the user.
+  const join = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.acceptRoomInvite(token);
+      navigate(`/rooms/${result.room.id}`, { replace: true });
+    } catch (caught: unknown) {
+      setError(caught instanceof ApiError ? caught.message : 'This invite could not be opened.');
+      setBusy(false);
+    }
+  };
 
   return (
     <section className="card room-loading-card">
@@ -126,8 +127,14 @@ export function InvitePage() {
         </>
       ) : (
         <>
-          <LoaderCircle size={26} className="spin" />
-          <h1>Joining room…</h1>
+          <h1>Join this study room?</h1>
+          <p>Someone shared a room invite with you. Join only if you were expecting it.</p>
+          <div className="dialog-actions">
+            <Link className="btn btn-soft" to="/rooms">Not now</Link>
+            <button type="button" className="btn btn-clay" disabled={busy} onClick={() => void join()}>
+              {busy && <LoaderCircle size={17} className="spin" />} Join room
+            </button>
+          </div>
         </>
       )}
     </section>

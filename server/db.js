@@ -273,6 +273,24 @@ ensureColumn('users', 'password_reset_expires_at', 'INTEGER');
 ensureColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user'");
 ensureColumn('users', 'suspended_until', 'TEXT');
 ensureColumn('users', 'suspended_reason', 'TEXT');
+// When the current password was set vs when the email was verified. An
+// OAuth link must not keep a password that predates email verification:
+// a squatter can register someone else's email, and even if the owner is
+// tricked into verifying it, that password was never the owner's proof.
+ensureColumn('users', 'password_set_at', 'INTEGER');
+ensureColumn('users', 'email_verified_at', 'INTEGER');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS account_confirmations (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_account_confirmations_user
+    ON account_confirmations(user_id, purpose);
+`);
 
 ensureColumn('sessions', 'public_id', 'TEXT');
 ensureColumn('sessions', 'user_agent', 'TEXT');
@@ -428,6 +446,7 @@ export function cleanupExpired(nowMs = Date.now()) {
     const invites = db
       .prepare('DELETE FROM room_invites WHERE expires_at IS NOT NULL AND expires_at <= ?')
       .run(nowMs);
+    db.prepare('DELETE FROM account_confirmations WHERE expires_at <= ?').run(nowMs);
     return {
       sessions: Number(sessions.changes),
       verifyTokens: Number(verify.changes),
@@ -531,7 +550,7 @@ const OAUTH_COLUMNS = {
 };
 
 const USER_SELECT =
-  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, discord_id, share_token_hash, share_token_expires_at, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at FROM users';
+  'SELECT id, username, display_name, password_hash, avatar, email, email_verified, google_id, github_id, discord_id, share_token_hash, share_token_expires_at, tracker_token_hash, hide_from_compare, auto_tracking, share_activity, sounds_enabled, timezone, role, suspended_until, suspended_reason, created_at, password_set_at, email_verified_at FROM users';
 
 export function getUserById(id) {
   return db.prepare(`${USER_SELECT} WHERE id = ?`).get(id);
@@ -557,8 +576,8 @@ export function createOAuthUser({ username, displayName, email, emailVerified = 
   const tz = normalizeTimeZone(timezone) || DEFAULT_TIMEZONE;
   const info = db
     .prepare(
-      `INSERT INTO users (username, display_name, password_hash, avatar, email, email_verified, ${column}, timezone, created_at)
-       VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (username, display_name, password_hash, avatar, email, email_verified, email_verified_at, ${column}, timezone, created_at)
+       VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       username,
@@ -566,6 +585,7 @@ export function createOAuthUser({ username, displayName, email, emailVerified = 
       avatar ?? null,
       email ?? null,
       email && emailVerified ? 1 : 0,
+      email && emailVerified ? Date.now() : null,
       String(providerId),
       tz,
       new Date().toISOString(),
@@ -582,28 +602,49 @@ export function linkOAuth(userId, provider, providerId, email, avatar) {
   const matchesClaimedEmail =
     normalizedEmail && existing.email && existing.email.toLowerCase() === normalizedEmail;
 
-  if (matchesClaimedEmail && !existing.email_verified) {
-    // The provider proved ownership of an address that was only claimed on
-    // this account. Whoever set the old password may not be the email owner,
-    // so that password (and any sessions/tokens minted under it) must not
-    // survive the link. The verified owner can set a fresh password.
+  // A password set before the email was verified (or with unknown timing
+  // on a legacy account) is not proof the mailbox owner chose it: a
+  // squatter may have registered the address and the owner may have been
+  // tricked into clicking the verify link. When the provider now proves
+  // ownership, that password and anything minted under it must not
+  // survive. A password set after verification is the owner's and stays.
+  const passwordPredatesVerification =
+    Boolean(existing.password_hash) &&
+    (!existing.email_verified ||
+      existing.password_set_at == null ||
+      existing.email_verified_at == null ||
+      existing.password_set_at < existing.email_verified_at);
+
+  if (matchesClaimedEmail && passwordPredatesVerification) {
     db.prepare(
       `UPDATE users
        SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1,
+           email_verified_at = COALESCE(email_verified_at, ?),
            email_verify_token_hash = NULL, email_verify_expires_at = NULL,
-           password_hash = '', password_reset_token_hash = NULL,
+           password_hash = '', password_set_at = NULL, password_reset_token_hash = NULL,
            password_reset_expires_at = NULL, share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL,
            tracker_token = NULL, tracker_token_hash = NULL
        WHERE id = ?`,
-    ).run(String(providerId), avatar ?? null, normalizedEmail, userId);
+    ).run(String(providerId), avatar ?? null, normalizedEmail, Date.now(), userId);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM account_confirmations WHERE user_id = ?').run(userId);
+    return getUserById(userId);
+  }
+
+  if (matchesClaimedEmail && !existing.email_verified) {
+    db.prepare(
+      `UPDATE users
+       SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1,
+           email_verified_at = ?, email_verify_token_hash = NULL, email_verify_expires_at = NULL
+       WHERE id = ?`,
+    ).run(String(providerId), avatar ?? null, normalizedEmail, Date.now(), userId);
     return getUserById(userId);
   }
 
   if (normalizedEmail && !existing.email) {
     db.prepare(
-      `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1 WHERE id = ?`,
-    ).run(String(providerId), avatar ?? null, normalizedEmail, userId);
+      `UPDATE users SET ${column} = ?, avatar = COALESCE(avatar, ?), email = ?, email_verified = 1, email_verified_at = ? WHERE id = ?`,
+    ).run(String(providerId), avatar ?? null, normalizedEmail, Date.now(), userId);
     return getUserById(userId);
   }
 
@@ -624,15 +665,17 @@ export function createUser({ username, displayName, passwordHash, email = null, 
   const tz = normalizeTimeZone(timezone) || DEFAULT_TIMEZONE;
   const info = db
     .prepare(
-      `INSERT INTO users (username, display_name, password_hash, email, email_verified, timezone, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (username, display_name, password_hash, password_set_at, email, email_verified, email_verified_at, timezone, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       username,
       displayName,
       passwordHash,
+      passwordHash ? Date.now() : null,
       email ?? null,
       email && emailVerified ? 1 : 0,
+      email && emailVerified ? Date.now() : null,
       tz,
       new Date().toISOString(),
     );
@@ -727,7 +770,7 @@ export function isSuspended(user, now = Date.now()) {
 
 export function setEmailWithVerificationToken(userId, email, tokenHash, expiresAt) {
   db.prepare(
-    'UPDATE users SET email = ?, email_verified = 0, email_verify_token_hash = ?, email_verify_expires_at = ? WHERE id = ?',
+    'UPDATE users SET email = ?, email_verified = 0, email_verified_at = NULL, email_verify_token_hash = ?, email_verify_expires_at = ? WHERE id = ?',
   ).run(email.toLowerCase(), tokenHash, expiresAt, userId);
   return getUserById(userId);
 }
@@ -740,8 +783,8 @@ export function verifyEmailToken(tokenHash, nowMs = Date.now()) {
     .get(tokenHash, nowMs);
   if (!row) return null;
   db.prepare(
-    'UPDATE users SET email_verified = 1, email_verify_token_hash = NULL, email_verify_expires_at = NULL WHERE id = ?',
-  ).run(row.id);
+    'UPDATE users SET email_verified = 1, email_verified_at = ?, email_verify_token_hash = NULL, email_verify_expires_at = NULL WHERE id = ?',
+  ).run(nowMs, row.id);
   return getUserById(row.id);
 }
 
@@ -767,15 +810,39 @@ export function consumePasswordReset(tokenHash, passwordHash, nowMs = Date.now()
   // A reset is the recovery path after a possible takeover, so credentials
   // minted before it (tracker token, public share link) must not survive it.
   db.prepare(
-    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL, share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
-  ).run(passwordHash, row.id);
+    'UPDATE users SET password_hash = ?, password_set_at = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL, share_token = NULL, share_token_hash = NULL, share_token_expires_at = NULL, tracker_token = NULL, tracker_token_hash = NULL WHERE id = ?',
+  ).run(passwordHash, nowMs, row.id);
   return Number(row.id);
 }
 
 export function updatePasswordHash(userId, passwordHash) {
   db.prepare(
-    'UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL WHERE id = ?',
-  ).run(passwordHash, userId);
+    'UPDATE users SET password_hash = ?, password_set_at = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL WHERE id = ?',
+  ).run(passwordHash, passwordHash ? Date.now() : null, userId);
+}
+
+/**
+ * One-time emailed confirmation codes for actions a session alone must
+ * never authorise on a password-less (OAuth-only) account: setting the
+ * first password and deleting the account. Only the hash is stored, the
+ * code is bound to one user and one purpose, and using it consumes it.
+ */
+export function createAccountConfirmation(userId, purpose, tokenHash, expiresAt) {
+  db.prepare('DELETE FROM account_confirmations WHERE user_id = ? AND purpose = ?').run(userId, purpose);
+  db.prepare(
+    'INSERT INTO account_confirmations (token_hash, user_id, purpose, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(tokenHash, userId, purpose, expiresAt, Date.now());
+}
+
+export function consumeAccountConfirmation(userId, purpose, tokenHash, nowMs = Date.now()) {
+  const row = db
+    .prepare(
+      'SELECT token_hash FROM account_confirmations WHERE token_hash = ? AND user_id = ? AND purpose = ? AND expires_at > ?',
+    )
+    .get(tokenHash, userId, purpose, nowMs);
+  if (!row) return false;
+  db.prepare('DELETE FROM account_confirmations WHERE token_hash = ?').run(tokenHash);
+  return true;
 }
 
 export function getDirectoryUsers() {

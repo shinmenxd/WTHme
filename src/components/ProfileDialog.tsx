@@ -274,6 +274,8 @@ function AccountSettings() {
   const [newPassword, setNewPassword] = useState('');
   const [sessions, setSessions] = useState<AccountSession[]>([]);
   const [deletePassword, setDeletePassword] = useState('');
+  const [passwordCode, setPasswordCode] = useState('');
+  const [deleteCode, setDeleteCode] = useState('');
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -344,16 +346,29 @@ function AccountSettings() {
       <div className="account-block">
         <label htmlFor="current-password">{user.hasPassword === false ? 'Set a password' : 'Change password'}</label>
         {user.hasPassword === false && (
-          <p className="field-hint">You signed in with another provider, so this account has no password yet. Set one to confirm sensitive actions like changing your email or downloading your data.</p>
+          <p className="field-hint">You signed in with another provider, so this account has no password yet. For safety, setting the first password needs a confirmation code sent to your verified email — a signed-in session alone is not enough.</p>
         )}
         <div className="account-grid">
           {user.hasPassword !== false && (
             <input id="current-password" className="text-input" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Current password" autoComplete="current-password" />
           )}
           <input className="text-input" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password" autoComplete="new-password" aria-label="New password" />
+          {user.hasPassword === false && (
+            <input className="text-input" value={passwordCode} onChange={(e) => setPasswordCode(e.target.value)} placeholder="Code from your email" autoComplete="one-time-code" aria-label="Confirmation code from your email" />
+          )}
         </div>
+        {user.hasPassword === false && (
+          <button type="button" className="btn btn-soft btn-small" disabled={busy !== null} onClick={() => void run('password-code', async () => {
+            try {
+              await api.requestAccountConfirmation('set-password');
+            } catch (caught) {
+              if (!(caught instanceof ApiError && caught.code === 'confirmation_required')) throw caught;
+            }
+            notify('Confirmation code sent to your verified email.', 'success');
+          })}>Email me a confirmation code</button>
+        )}
         <button type="button" className="btn btn-soft btn-small" disabled={busy !== null || newPassword.length < 8} onClick={() => void run('password', async () => {
-          await api.changePassword(currentPassword, newPassword);
+          await api.changePassword(currentPassword, newPassword, passwordCode.trim() || undefined);
           setCurrentPassword('');
           setNewPassword('');
           await loadSessions();
@@ -414,10 +429,24 @@ function AccountSettings() {
         <p className="field-hint">This permanently deletes your account and study data. Type your username to confirm.</p>
         <div className="account-grid">
           <input className="text-input" value={deleteConfirmation} onChange={(e) => setDeleteConfirmation(e.target.value)} placeholder={user.username} aria-label="Type your username to confirm deletion" />
-          <input className="text-input" type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} placeholder="Password" autoComplete="current-password" aria-label="Password for account deletion" />
+          {user.hasPassword === false ? (
+            <input className="text-input" value={deleteCode} onChange={(e) => setDeleteCode(e.target.value)} placeholder="Code from your email" autoComplete="one-time-code" aria-label="Confirmation code from your email" />
+          ) : (
+            <input className="text-input" type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} placeholder="Password" autoComplete="current-password" aria-label="Password for account deletion" />
+          )}
         </div>
+        {user.hasPassword === false && (
+          <button type="button" className="btn btn-soft btn-small" disabled={busy !== null} onClick={() => void run('delete-code', async () => {
+            try {
+              await api.requestAccountConfirmation('delete-account');
+            } catch (caught) {
+              if (!(caught instanceof ApiError && caught.code === 'confirmation_required')) throw caught;
+            }
+            notify('Confirmation code sent to your verified email.', 'success');
+          })}>Email me a confirmation code</button>
+        )}
         <button type="button" className="btn btn-danger btn-small" disabled={busy !== null || deleteConfirmation !== user.username} onClick={() => void run('delete', async () => {
-          await api.deleteAccount(deleteConfirmation, deletePassword);
+          await api.deleteAccount(deleteConfirmation, deletePassword, deleteCode.trim() || undefined);
           clearUser();
         })}>Delete my account</button>
       </div>

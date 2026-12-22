@@ -41,6 +41,8 @@ export function useReauthPrompt() {
   const [pending, setPending] = useState<PendingAction<unknown> | null>(null);
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmationCode, setConfirmationCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -53,6 +55,8 @@ export function useReauthPrompt() {
       new Promise<T | null>((resolve, reject) => {
         setPassword('');
         setNewPassword('');
+        setConfirmationCode('');
+        setCodeSent(false);
         setError(null);
         setBusy(false);
         setPending({
@@ -69,6 +73,8 @@ export function useReauthPrompt() {
     setPending(null);
     setPassword('');
     setNewPassword('');
+    setConfirmationCode('');
+    setCodeSent(false);
     setError(null);
     setBusy(false);
   }, []);
@@ -109,8 +115,26 @@ export function useReauthPrompt() {
     setError(null);
     try {
       if (!hasPassword) {
-        // OAuth-only account: set a password first, then use it right away.
-        await api.changePassword('', newPassword);
+        // OAuth-only account: setting the first password needs the code
+        // emailed to the verified address, so a stolen session alone
+        // cannot mint the credential that satisfies re-auth.
+        if (!codeSent) {
+          try {
+            await api.requestAccountConfirmation('set-password');
+          } catch (caught) {
+            if (!(caught instanceof ApiError && caught.code === 'confirmation_required')) throw caught;
+          }
+          setCodeSent(true);
+          setError('We sent a confirmation code to your verified email. Enter it below to continue.');
+          setBusy(false);
+          return;
+        }
+        if (!confirmationCode.trim()) {
+          setError('Enter the confirmation code from your email.');
+          setBusy(false);
+          return;
+        }
+        await api.changePassword('', newPassword, confirmationCode.trim());
         await refreshUser();
       }
       const result = await pending.run(currentPassword);
@@ -161,7 +185,7 @@ export function useReauthPrompt() {
         <p className="dialog-sub">
           {hasPassword
             ? `Enter your current password to ${pending.actionLabel}. This keeps your account safe if someone else is using your signed-in session.`
-            : `Your account does not have a password yet. Set one to ${pending.actionLabel} — you will also be able to sign in with it.`}
+            : `Your account does not have a password yet. Set one to ${pending.actionLabel} — for safety we will email a confirmation code to your verified address first.`}
         </p>
 
         <form onSubmit={(event) => void handleSubmit(event)} noValidate>
@@ -184,6 +208,21 @@ export function useReauthPrompt() {
             />
           </div>
 
+          {!hasPassword && codeSent && (
+            <div className="form-field">
+              <label htmlFor="reauth-code">Confirmation code from your email</label>
+              <input
+                id="reauth-code"
+                className="text-input"
+                value={confirmationCode}
+                onChange={(event) => setConfirmationCode(event.target.value)}
+                placeholder="Code from your email"
+                autoComplete="one-time-code"
+                disabled={busy}
+              />
+            </div>
+          )}
+
           {error && (
             <p className="form-error" role="alert">
               {error}
@@ -200,7 +239,7 @@ export function useReauthPrompt() {
               disabled={busy || (hasPassword ? !password : newPassword.length < 8)}
             >
               {busy && <LoaderCircle size={17} className="spin" aria-hidden="true" />}
-              {hasPassword ? 'Confirm' : 'Set password and continue'}
+              {hasPassword ? 'Confirm' : codeSent ? 'Set password and continue' : 'Email me a code'}
             </button>
           </div>
         </form>

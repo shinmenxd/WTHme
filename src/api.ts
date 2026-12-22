@@ -134,10 +134,19 @@ export const api = {
       { method: 'POST' },
     ),
 
-  changePassword: (currentPassword: string, newPassword: string) =>
+  changePassword: (currentPassword: string, newPassword: string, confirmationCode?: string) =>
     request<{ ok: true; revokedOtherSessions: number }>('/api/account/password', {
       method: 'POST',
-      body: JSON.stringify({ currentPassword, newPassword }),
+      body: JSON.stringify({ currentPassword, newPassword, confirmationCode }),
+    }),
+
+  // Asks the server to email a one-time confirmation code. The server
+  // answers 403 with code "confirmation_required" once the code is sent,
+  // so callers treat that ApiError as "check your email".
+  requestAccountConfirmation: (purpose: 'set-password' | 'delete-account') =>
+    request<{ ok: true }>('/api/account/confirmation', {
+      method: 'POST',
+      body: JSON.stringify({ purpose }),
     }),
 
   accountSessions: () => request<{ sessions: AccountSession[] }>('/api/account/sessions'),
@@ -154,10 +163,10 @@ export const api = {
       body: JSON.stringify({ currentPassword }),
     }),
 
-  deleteAccount: (confirmation: string, password: string) =>
+  deleteAccount: (confirmation: string, password: string, confirmationCode?: string) =>
     request<{ ok: true }>('/api/account', {
       method: 'DELETE',
-      body: JSON.stringify({ confirmation, password }),
+      body: JSON.stringify({ confirmation, password, confirmationCode }),
     }),
 
   updateProfile: (input: {

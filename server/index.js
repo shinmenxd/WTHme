@@ -223,6 +223,7 @@ const limiters = {
   resetAttempt: createRateLimiter({ windowMs: 10 * MINUTE, max: 10 }),
   friendRequest: createRateLimiter({ windowMs: HOUR, max: 30 }),
   callDecline: createRateLimiter({ windowMs: 10 * 1000, max: 10 }),
+  accountConfirmation: createRateLimiter({ windowMs: HOUR, max: 5 }),
 };
 
 function tooMany(res, key, limiter, message) {
@@ -411,6 +412,65 @@ async function requireReauth(req, res) {
 async function notifyAccountChange(row, subject, text) {
   if (!row?.email || !row.email_verified) return false;
   return sendMailSafe({ to: row.email, subject, text }, 'account-change');
+}
+
+const CONFIRMATION_PURPOSES = {
+  'set-password': 'set a password on your account',
+  'delete-account': 'delete your account',
+};
+
+/**
+ * Proof beyond the session for password-less (OAuth-only) accounts.
+ * Setting the first password or deleting the account with a stolen
+ * session alone would hand the attacker the very credential re-auth
+ * checks, so these need a one-time code sent to the verified email.
+ * Returns true only when a valid code was supplied (and consumed);
+ * otherwise sends a fresh code when none was supplied and answers 403.
+ */
+async function requireAccountConfirmation(req, res, purpose) {
+  const supplied = typeof req.body?.confirmationCode === 'string' ? req.body.confirmationCode.trim().toUpperCase() : '';
+  if (supplied) {
+    if (tooMany(res, `confirm:${req.user.id}`, limiters.verifyAttempt, 'Too many tries. Please wait and try again.')) return false;
+    if (store.consumeAccountConfirmation(req.user.id, purpose, sha256(supplied))) return true;
+    res.status(403).json({
+      error: 'That confirmation code is not correct or has expired. Please try again.',
+      code: 'confirmation_required',
+    });
+    return false;
+  }
+  await sendAccountConfirmation(req, res, purpose);
+  return false;
+}
+
+async function sendAccountConfirmation(req, res, purpose) {
+  const row = req.authRow;
+  if (!row.email || !row.email_verified) {
+    res.status(403).json({
+      error:
+        'This account has no verified email address, so we cannot confirm this action safely. Sign in with your provider and verify an email address first.',
+      code: 'confirmation_unavailable',
+    });
+    return false;
+  }
+  if (tooMany(res, `confirm-send:${req.user.id}`, limiters.accountConfirmation, 'Too many confirmation emails. Please wait and try again.')) return false;
+  const code = crypto.randomBytes(6).toString('base64url').replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase().padEnd(8, 'X');
+  store.createAccountConfirmation(req.user.id, purpose, sha256(code), Date.now() + 15 * MINUTE);
+  const sent = await sendMailSafe(
+    {
+      to: row.email,
+      subject: 'Confirm this action on your Wthme account',
+      text: `Someone signed in to your Wthme account asked to ${CONFIRMATION_PURPOSES[purpose]}.\n\nYour confirmation code is: ${code}\n\nIt works for 15 minutes. If this was not you, do not share this code — sign in and sign out your other sessions.`,
+    },
+    'account-confirmation',
+  );
+  res.status(403).json({
+    error: sent
+      ? 'We sent a confirmation code to your verified email address. Enter it to continue.'
+      : 'We could not send a confirmation code to your email address. Please try again later.',
+    code: 'confirmation_required',
+    confirmationSent: sent,
+  });
+  return sent;
 }
 
 /**
@@ -738,6 +798,18 @@ app.post('/api/auth/reset-password', async (req, res) => {
   return res.json({ ok: true });
 });
 
+app.post('/api/account/confirmation', requireAuth, async (req, res) => {
+  const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose : '';
+  if (!Object.hasOwn(CONFIRMATION_PURPOSES, purpose)) {
+    return res.status(400).json({ error: 'Unknown confirmation purpose.' });
+  }
+  if (req.authRow.password_hash) {
+    return res.json({ ok: true, confirmationSent: false, notNeeded: true });
+  }
+  await sendAccountConfirmation(req, res, purpose);
+  return undefined;
+});
+
 app.post('/api/account/password', requireAuth, async (req, res) => {
   const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
   const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
@@ -748,6 +820,11 @@ app.post('/api/account/password', requireAuth, async (req, res) => {
     if (!(await verifyPassword(currentPassword, req.authRow.password_hash))) {
       return res.status(400).json({ error: 'Current password is not correct.' });
     }
+  } else if (!(await requireAccountConfirmation(req, res, 'set-password'))) {
+    // First password on an OAuth-only account: a session alone is not
+    // proof, or a stolen session could mint the credential that then
+    // satisfies every re-auth gate.
+    return undefined;
   }
   store.updatePasswordHash(req.user.id, await hashPassword(newPassword));
   const revoked = store.deleteOtherSessions(req.user.id, req.tokenHash);
@@ -820,6 +897,8 @@ app.delete('/api/account', requireAuth, async (req, res) => {
     if (!(await verifyPassword(password, req.authRow.password_hash))) {
       return res.status(400).json({ error: 'Password is not correct.' });
     }
+  } else if (!(await requireAccountConfirmation(req, res, 'delete-account'))) {
+    return undefined;
   }
   const userId = req.user.id;
   const client = clientsByUser.get(userId);
@@ -1016,10 +1095,19 @@ function resolveOAuthUser(provider, profile) {
       // linkOAuth marks a matching claimed email verified and, when it was
       // unverified, removes the old password/sessions/tokens so a squatter
       // cannot keep access after the real owner signs in with the provider.
-      const wasUnverifiedClaim =
-        byEmail.email && byEmail.email.toLowerCase() === profile.email.toLowerCase() && !byEmail.email_verified;
+      const hadPassword = Boolean(byEmail.password_hash);
       const linkedUser = store.linkOAuth(byEmail.id, provider, profile.providerId, profile.email, profile.avatar);
-      if (wasUnverifiedClaim) closeLiveClient(byEmail.id);
+      if (hadPassword && !linkedUser.password_hash) {
+        // The pre-verification password was wiped (possible squat): its
+        // sessions are already deleted, close any live socket too and
+        // tell the verified owner what happened.
+        closeLiveClient(byEmail.id);
+        void notifyAccountChange(
+          linkedUser,
+          'Your Wthme account was secured',
+          'You signed in with a provider for this email address, so the password that was set before this email was verified has been removed and other sessions were signed out.\n\nIf you want a password, set a new one from your account settings.',
+        );
+      }
       return linkedUser;
     }
   }
