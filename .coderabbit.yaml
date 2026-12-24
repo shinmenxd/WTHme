@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+tone_instructions: >
+  Be brief and direct. Comment only on bugs, security issues, data loss,
+  privacy leaks and breaking changes. Skip style, naming and formatting nits;
+  ESLint and TypeScript in CI already cover those.
+reviews:
+  profile: "chill"
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!dist/**"
+    - "!node_modules/**"
+    - "!preview/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.webp"
+    - "!package-lock.json"
+  path_instructions:
+    - path: "server/**"
+      instructions: |
+        Backend review focus:
+        - Auth, sessions, OAuth and account-takeover risks
+        - Privacy: tracking/activity data is permission-first, default off
+        - Recorded learning-entry time must never change; only metadata may be edited
+        - SQL safety, input validation, rate limits and error handling
+    - path: "src/**"
+      instructions: |
+        Frontend review focus:
+        - Do not suggest changing the established UI look/theme unless asked
+        - Keep it lightweight: no heavy blur, animation or bundle growth
+        - Realtime state bugs: rooms, chat, voice/screen-share cleanup
+    - path: "desktop/**"
+      instructions: |
+        Desktop review focus:
+        - Auto-update safety and local data preservation
+        - Window/tray lifecycle and media permission scoping
+    - path: "website/**"
+      instructions: |
+        Website review focus:
+        - Exactly one normal download per platform; release links must stay correct
+        - Keep the minimalist premium design, translucent top bar and light/dark toggle working
+    - path: "tests/**"
+      instructions: |
+        Check tests actually assert behaviour, not implementation details,
+        and flag flaky timing/date-boundary assumptions.
+chat:
+  auto_reply: true
